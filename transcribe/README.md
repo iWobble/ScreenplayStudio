@@ -24,3 +24,16 @@ model, the sound check and the text forms are the Media package's (`mediajobs.tr
 stays here.
 
 > **Container:** the worker image is built from `docker/` (one image for every job kind); see docker/README.md. The per-package Dockerfile that used to be here is gone.
+
+## Trial: Cohere Transcribe 2.0 Nano
+
+A second engine to compare with faster-whisper, off unless started. `storytranscribe/nano.py` adds the kind `transcribe-nano` (same four files,
+marked Nano, plus how long the model took), served by its own thin image (`docker/Dockerfile.nano`) and container:
+
+```
+docker compose -f docker/compose.yml --profile nano up -d --build transcriber-nano   # from the repository root; the other containers are left alone
+docker/compare.sh recording.mp3 --whisper small,turbo > compare.md                  # one local file, one engine after the other, nothing sent to Marvin
+```
+
+In Marvin, make a workflow from `docs/transcribe-nano.workflow.json`. Run it and the faster-whisper one back to back, not together: each uses
+every core. Nano takes no hotwords and does not report the language. Its model (528 MB) is downloaded once into the `transcribe-models` volume.

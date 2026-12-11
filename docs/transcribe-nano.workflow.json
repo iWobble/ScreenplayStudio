@@ -1,0 +1,19 @@
+{
+  "trigger": {
+    "type": "manual",
+    "inputs": [
+      { "name": "audio", "label": "Recording (the audio or video asset's slug or id)", "type": "text", "required": true },
+      { "name": "language", "label": "Spoken language as a code, e.g. en (optional)", "type": "text", "required": false, "default": "" }
+    ]
+  },
+  "actions": [
+    {
+      "kind": "entry",
+      "op": "create",
+      "entry_type": "job",
+      "title": "Transcribe (Nano): ${input.audio}",
+      "status": "draft",
+      "data": { "kind": "transcribe-nano", "args": { "audio": "${input.audio}", "language": "${input.language}" }, "status": "queued" }
+    }
+  ]
+}

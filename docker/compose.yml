@@ -36,6 +36,26 @@ services:
     volumes:
       - transcribe-models:/models   # the model is downloaded once
 
+  # OFF by default. The Nano trial: offers one kind, `transcribe-nano`, from its own thin image (docker/Dockerfile.nano), so Cohere Nano can be
+  # compared with the transcriber above. Start it by name, which leaves the other containers running as they are:
+  #   docker compose -f docker/compose.yml --profile nano up -d --build transcriber-nano
+  transcriber-nano:
+    <<: *worker
+    profiles: ["nano"]
+    image: screenplay-studio-nano-worker:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.nano
+      args:
+        STUDIO_BASE: ${STUDIO_VERSION:-latest}
+        STUDIO_REVISION: ${STUDIO_REVISION:-unknown}
+    container_name: desktop-transcriber-nano
+    environment:
+      WORKER_NAME: desktop-transcriber-nano
+      WORKER_KINDS: transcribe-nano
+    volumes:
+      - transcribe-models:/models
+
   # OFF by default. A standing worker that takes jobs by POST instead of polling Marvin: POST /jobs with "Authorization: Bearer $WORKER_TOKEN" and
   # {"kind": "...", "job": "<an existing job record's slug>", "args": {...}}, and GET /health. Bound to this machine only (127.0.0.1); put a reverse
   # proxy or tunnel in front of it if something else must reach it (Marvin's `request` step reaches public hosts only). Needs WORKER_TOKEN in the env file.

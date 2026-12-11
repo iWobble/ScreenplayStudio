@@ -1,0 +1,12 @@
+# The Nano trial worker: the Screenplay Studio image plus transcribe.cpp, offering one kind, `transcribe-nano`, so Cohere Transcribe 2.0 Nano
+# can be run beside the faster-whisper `transcribe` on the same recording. A thin layer on purpose: the running containers are not rebuilt.
+# Build from the repository root:  docker build -f docker/Dockerfile.nano --build-arg STUDIO_BASE=v239 -t screenplay-studio-nano-worker:latest .
+ARG STUDIO_BASE=latest
+FROM screenplay-studio-worker:${STUDIO_BASE}
+USER root
+RUN pip install --no-cache-dir transcribe-cpp==0.6.0
+COPY transcribe/storytranscribe ./storytranscribe
+ARG STUDIO_REVISION=unknown
+USER 1001
+ENV WORKER_JOB_MODULES=storytranscribe.nano WORKER_KINDS=transcribe-nano WORKER_IMAGE=screenplay-studio-nano-worker \
+    WORKER_REVISION=${STUDIO_REVISION}
