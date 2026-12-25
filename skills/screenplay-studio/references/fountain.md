@@ -11,7 +11,7 @@ If the idea does not say, decide (or ask) before writing a line. Each answer has
 | Title, who wrote it, where it comes from | title page: `Title`, `Credit`, `Author`, `Source` | the story's credits, printed on the script |
 | One or two sentences: what the story is about | title page: `Premise:` | the story's **Premise** (the picture workflows read it) |
 | Where and when it happens, in one sentence | title page: `Setting:` | the story's **Setting** |
-| Format and length | title page: `Format:` | kept with the story |
+| Format and length | title page: `Format:` | the story's picture shape (`wide-16x9`, `short-9x16`, `square-1x1`, `portrait-4x5`) |
 | Who is on screen: name, age, sex, what they are, what they wear and carry, one thing that marks them | the first action line that brings each in | a **Character** (Role holds the sentences) |
 | Who only speaks (narrator, announcer) | `NARRATOR (V.O.)` cue | a voice-only Character (no picture) |
 | The places | scene headings | a **Scene** per place |
@@ -40,7 +40,7 @@ Contact:
 Copyright: (c) 2026 Jared. All rights reserved.
 ```
 
-`Setting` and `Premise` fill the story's fields when they are empty. Without `Setting:` the import uses the first scene's synopsis, else the first place. **It never invents a premise**: with none, the import names it as missing. Keep every title-page line when an AI edits the file: they are lost easily.
+`Format:` set to one of the four shapes (`short-9x16`, `square-1x1`, `portrait-4x5`, `wide-16x9`) is the story's picture shape on the **first import** (the story has no beats yet) when no shape was chosen (empty, or the form's default `short-9x16`); the import log says so. Any other value (`Format: Short Screenplay`) stays with the story's other title page entries, which the complete script writes back (v241). `Setting` and `Premise` fill the story's fields when they are empty. Without `Setting:` the import uses the first scene's synopsis, else the first place. **It never invents a premise**: with none, the import names it as missing. Keep every title-page line when an AI edits the file: they are lost easily.
 
 ## 3. Structure
 
@@ -156,17 +156,30 @@ Three ships left the old sun behind.
 
 ## 8. Notes
 
-`[[ anything ]]` is removed before pictures, narration and subtitles, so it is safe for comments. Only `Hold:`, `Sound:`, `Pic:`, `Camera:` (among a speech's words), `Info card:`, `Changes:` and `Nudge:` notes are acted on (a Pic note starts a picture; the last two fill the beat's info card and changes: see section 6). A note must have no blank line inside. Do not put story in a note.
+`[[ anything ]]` is removed before pictures, narration and subtitles, so it is safe for comments. Only `Hold:`, `Sound:`, `Pic:`, `Camera:` (among a speech's words), `Info card:`, `Changes:`, `Nudge:`, `Screen:` and `Clip:` notes are acted on (a Pic note starts a picture; the last two fill the beat's info card and changes: see section 6). A note must have no blank line inside. Do not put story in a note.
 
 ### Which voice speaks
 
-Voices are Voice records (ElevenLabs or local). A Character's voice is set in the Characters step; the import also gives a **new** Character the one Voice whose slug or speaker handle matches its name (`HAL (V.O.)` takes the voice `hal`; two voices with the same name are not guessed). A line can name its own voice in a note under it: `[[Voice: caprice.]]` (the complete script writes this, and the import reads it back into the line's `voice`). Whether a voice is spoken by ElevenLabs or by a local worker follows the voice's provider, never the script. Notes this importer does not read (`Guest`, `Start`, `Fade`, `Intro`, `Rise`, `Energy`, `Mood`, `Move`, `Enter`, `Exit`, `Terminal`, `Screen`, `Clear`, `Slide`, `Keys`, `Clip`, `Names`) are kept as part of the beat's own text and are not errors.
+Voices are Voice records (ElevenLabs or local). A Character's voice is set in the Characters step; the import also gives a **new** Character the one Voice whose slug or speaker handle matches its name (`HAL (V.O.)` takes the voice `hal`; two voices with the same name are not guessed). A line can name its own voice in a note under it: `[[Voice: caprice.]]` (the complete script writes this, and the import reads it back into the line's `voice`). Whether a voice is spoken by ElevenLabs or by a local worker follows the voice's provider, never the script. Notes this importer does not read (`Guest`, `Start`, `Fade`, `Intro`, `Rise`, `Energy`, `Mood`, `Move`, `Enter`, `Exit`, `Terminal`, `Clear`, `Slide`, `Keys`, `Names`) are kept as part of the beat's own text (the complete script writes each back between the lines where it stood, v241) and are not errors.
+
+### Video notes: `[[Screen: …]]` and `[[Clip: …]]` (v241)
+
+A beat that shows a screenshot or a screen recording a person captures, not a picture the film draws. Write the note right under the picture's `[[Pic: …]]` note (a Screen or Clip note starts no picture of its own: after a speech it is that line's note, and the check says so):
+
+- `[[Screen: login-page | 6s | fade | The sign-in page, with the logo. | stage: off]]`: the name the file is saved as (no extension), how long (`6s`: the least the beat lasts), `cut`, `fade` or `dissolve` into it, what to capture, and `stage:` (kept inside the note, read by nothing yet). Everything after the name is optional and may come in any order; a bar inside the words is written `\|`.
+- `[[Clip: demo-run | start: 3s | end: 30s | cut | The pods coming up.]]`: the same for a moving clip, with its trim; it plays across the whole frame with its own sound off, and the beat lasts as long as it.
+- Read into the beat's **Capture** fields (`screen` or `clip_name`, `capture`) and its existing `hold_seconds`, `transition`, `clip_start`, `clip_end`, `clip_look` (`full`) and `clip_audio` (off), only where empty. The first Screen or Clip of a beat is the beat's; a second is a look in the check. voice-lab's `fade` is a 0.4 s cross-fade, which is Studio's `dissolve`: the word is stored as written, so write `dissolve` for the cross-fade.
+- A beat with `screen` or `clip_name` is **never sent to be drawn**: the stills and beat-details workflows leave it out, and readiness counts it as waiting for its file. Its picture is the screenshot, uploaded into the beat's **Still** (a clip: **Clip**), or a library asset called `<story>-<name>` (else `<name>`) that **Screenplay: make the capture list** links.
+- **Screenplay: make the capture list** writes the story's **Capture list**: each file (a name used by several beats once), its beat, what to capture, where it falls on the film once the lines are recorded, and whether it is there.
+- A **draft** shows a labelled card (SCREENSHOT NEEDED or CLIP NEEDED, the name, the words, the file name to save) for a beat whose file is not there; a **full render** stops with no still, as for any beat.
+- The complete script writes the note as written while the fields still say what it says, writes it again from the fields once you change one (keeping `stage:`), and writes it for a beat you made in the form. A story brought in before v241 exports its notes as written. The checks `screen-unread`, `clip-trim`, `screen-twice` and `screen-after-speech` are looks, never errors.
 
 ### What the *complete* script carries back (v204)
 
 The *complete* script (Make the script, version complete) is made from the records and drops nothing the import was given:
 
 - Your own notes come back where you wrote them: those under the title page (`[[Production: …]]`, `[[Visual style: …]]`, `[[Continuity: …]]`, `[[Timing: …]]`) after the title page, and each note in a picture (`[[Sentence: …]]`, `[[Silent on purpose: …]]`, `[[One picture: …]]`, a comment) in the same picture, above its Pic note, right under it, or after its lines, in the same order. A note inside a speech is the line's and is not carried. The notes the export writes itself (Pic, Beat, Scene, Ambience, Info card, Changes, Hold, Sound) are written from the records, never twice.
+- A note between two lines (a `[[Terminal: …]]` after the first, a `[[Fit: 3s]]` after the second) comes back between them, after the line it followed; notes under the picture and above the first line stay there (v241). A beat whose lines hold no text of their own (made before they did, or in the form) writes them after its last line.
 - A picture with a `[[Pic:]]` note has no `===` above it: the note starts the picture. A picture without one keeps its `===`.
 - It reads back what it wrote: a scene's Place, Light, Set dressing and Continuity from `[[Scene <name>. Place: …. Light: …. Set dressing: …. Continuity: ….]]` (the scene the note names only), and a beat's Focus and Expression from `[[Beat NN. … Focus: …. Expression: ….]]`, both as the export writes them (each part once, in that order; otherwise the check says the note is not read). A new scene or beat takes them; one that exists only into an empty field, never over one a person set.
 - Not read back yet: a beat's Camera, Cast and Note, and a scene's ambience level, from those notes; a field that had no final full stop comes back with one.
