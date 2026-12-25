@@ -3,6 +3,10 @@
 A second Marvin worker, in its own container, that turns a recording into text with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on the CPU. Free:
 no service, no key. It offers two kinds of job, `transcribe` and `time-words` (the time of each word in a take, for exact captions), and only reaches out to Marvin (like the render runner), so it can run anywhere.
 
+Another kind, `report-heard`, listens to nothing: it copies what the Media package heard in a take (the Recording's words) onto the take as `heard`, `match` (how much of
+the line's written text the take says, in order, %) and `words_per_minute`, working the last two out with the same functions `time-words` uses. It is light, so the compose file offers it on
+the runner, not the transcriber. Package workflows: **Screenplay: write what Media heard onto the take** (when a Recording is heard) and **Screenplay: write what was heard onto a take** (by hand).
+
 ```
 docker build -f ../../MarvinWorker/docker/Dockerfile -t marvin-worker-base ../../MarvinWorker   # the base, once
 docker build -t storytranscribe-worker .

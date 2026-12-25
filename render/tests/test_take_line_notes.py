@@ -11,8 +11,14 @@ import pytest
 PACKAGE = Path(__file__).resolve().parents[2] / "docs" / "screenplay-studio.marvin-package.json"
 FLOWS = ("screenplay-take-line", "screenplay-take-line-tagged")
 
+WORKFLOW_NAME = "Screenplay: a take from a local voice is the one in use"  # screenplay-use-local-take's name (v244)
 ELEVENLABS_NOTE = "A take was made from this line with its details and is waiting for your approval: open Takes on this page (or the line in the timeline) to approve it, or to change its words first."  # fmt: skip
 OWN_NOTE = "This line's take is your own (or its voice has no ElevenLabs id), so nothing was sent to ElevenLabs. Record or upload the take on the Audio field and queue it again; or set Where the take came from to generated for ElevenLabs."  # fmt: skip
+
+
+def test_the_note_names_the_workflow_that_does_it_by_its_real_name():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    assert blueprints["screenplay-use-local-take"]["name"] == WORKFLOW_NAME
 
 
 def _flow(slug: str) -> dict:
@@ -87,7 +93,10 @@ def test_a_take_of_a_local_voice_says_it_is_made_by_the_local_voice_and_needs_no
     assert written["status"] == "draft"  # off the queue (the flow runs on a line at queued) and still without a take of its own: it gets one when the take is In use
     assert "approval" in note and "waiting for your approval" not in note and note != ELEVENLABS_NOTE
     assert "local voice" in note and "nothing is sent to ElevenLabs" in note
-    assert "recorded" in note and "In use" in note  # where it will show, and what makes the line play it
+    # v244: screenplay-use-local-take sets the finished take In use, so the line plays it by itself and nothing is left for the person to do
+    assert "by itself" in note and "In use" in note and "queued" in note  # what happens, how to choose another take, how to have one made again
+    assert f"“{WORKFLOW_NAME}”" in note and "switched off" in note  # a workflow arrives switched off: the note says which one does it and what to do when it is not on
+    assert "for the line to play it" not in note and "listen to it there, then" not in note  # the second click of v243's note is gone
 
 
 @pytest.mark.parametrize("slug", FLOWS)
