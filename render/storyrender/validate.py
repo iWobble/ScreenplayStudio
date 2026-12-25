@@ -103,7 +103,7 @@ def _notes(text: str) -> list[Finding]:
         if re.match(r"hold\s*:", inner, re.I) and not _HOLD.match(inner):
             out.append(Finding(row, "error", "hold-value", f"`[[{inner}]]` does not say how long, so the hold is ignored", "write the seconds: `[[Hold: 1.5s.]]`"))
         elif re.match(r"sound\s*:", inner, re.I):
-            at = _AT.search(inner)
+            at = _AT.search(inner.split("|")[0])  # the words only: the options after a `|` are not prose
             if at and not _AT_OK.match(at.group(1)):
                 out.append(Finding(row, "error", "sound-at", f"`at {at.group(1)}` is not a time, so the sound is placed at the start", "write the seconds into the beat: `at 1.5s`"))
     rest = F._NOTE.sub(F._blank_out, text)

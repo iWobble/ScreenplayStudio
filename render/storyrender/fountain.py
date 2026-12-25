@@ -1313,13 +1313,21 @@ def sound_cues(beat: dict) -> list[dict]:
         m = _SOUND_NOTE.match(note.strip())
         if not m:
             continue
-        said = m.group(1).strip().rstrip(".")
+        said, *options = (x.strip() for x in m.group(1).split("|"))  # `[[Sound: name | wait | +1.5s | vol 2]]`: the words come first, then options
+        said = said.rstrip(".")
         at = re.search(r"\s+at\s+(\d+(?:\.\d+)?)\s*s$", said)
         if at:
             said = said[: at.start()].rstrip(". ")
+        start = float(at.group(1)) if at else 0.0
+        volume = None
+        for option in options:
+            if later := re.fullmatch(r"\+(\d+(?:\.\d+)?)s", option):  # `+1.5s`: that long after the beat starts
+                start = float(later.group(1))
+            elif loud := re.fullmatch(r"vol(?:ume)?\s+(\d+(?:\.\d+)?)", option, re.I):
+                volume = float(loud.group(1))
         if said and said.lower() not in seen:
             seen.add(said.lower())
-            cues.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "at": float(at.group(1)) if at else 0.0})
+            cues.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "at": start, **({"volume": volume} if volume is not None else {})})
     if seen or on_words:  # the writer named this beat's sounds: what the words might suggest is not added to them
         return cues + on_words
     for sentence in sentences:
@@ -1665,6 +1673,16 @@ def mark_cards(rows: list[dict], plan: Plan) -> None:
             row["card"] = cards[row["beat"]]
 
 
+_VOICE_NOTE = re.compile(r"(?:^|\s)Voice:\s*([A-Za-z0-9][A-Za-z0-9_-]*)")
+
+
+def voice_of_line(raw: str) -> str:
+    """The voice a line's own note names (`[[Voice: caprice.]]`, as the complete export writes it, alone or with a Delivery and a Note): its slug, or ''."""
+    notes = " ".join(re.findall(r"\[\[(.*?)\]\]", raw or "", re.S))
+    found = _VOICE_NOTE.search(notes)
+    return found.group(1) if found else ""
+
+
 def attach_source(imp: dict, plan: Plan, story: str) -> None:
     """Give the records an import plan is about to make (`beat_import.import_plan`) what the screenplay said that the beat sheet cannot carry: each
     beat's own text as written (`fountain`), the transition written before it and the Shot direction of its Pic note, its Info card and Changes notes,
@@ -1702,6 +1720,8 @@ def attach_source(imp: dict, plan: Plan, story: str) -> None:
         ln = beat["lines"][int(m.group(2)) - 1] if beat and m and 0 < int(m.group(2)) <= len(beat["lines"]) else None
         if ln and ln.get("fountain"):
             data["fountain"] = ln["fountain"]
+        if ln and (named := voice_of_line(ln.get("fountain") or "")) and not data.get("voice"):
+            data["voice"] = named  # the line's own voice, written back from an export: a new line only, as everything here
         if ln and ln.get("dual"):
             data["simultaneous"] = True
         if ln and ln.get("nudge"):

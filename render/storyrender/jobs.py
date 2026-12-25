@@ -839,6 +839,10 @@ def _implied(ctx: Context, story: str, story_row: dict, fplan, plan: dict, link:
     day), which the new beats are put in. One that exists is left as it is. Nothing is cast, dressed or lit: what the writer did not say is left empty."""
     out: list[tuple[str, tuple[str, str, dict]]] = []
     have_chars = {str((e.get("dataJson") or {}).get("speaker") or "").lower() for e in _all(ctx.creds, {"entry_type": "cast-member", "data": {"story": story}})}
+    voices: dict[str, list[str]] = {}  # a voice answers to its slug and to its speaker handle: HAL (V.O.) in the script is the voice `hal`, as in the video pipeline
+    for e in _all(ctx.creds, {"entry_type": "voice"}):
+        for key in {str(e.get("slug") or "").lower(), str((e.get("dataJson") or {}).get("speaker") or "").lower()} - {""}:
+            voices.setdefault(key, []).append(e["slug"])
     for c in characters:
         speaker = c["handle"].lower()
         if speaker in have_chars:
@@ -849,6 +853,9 @@ def _implied(ctx: Context, story: str, story_row: dict, fplan, plan: dict, link:
         cast_id = re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’]", "", c["name"].lower())).strip("-") or speaker  # an apostrophe is dropped, as in a handle: a-girls-voice
         said = {"age": c["age"], "sex": c["sex"], "age_state": fountain.age_state(c["age"])}  # what the screenplay says of them, as fields (the empty ones left out)
         data = {"cast_id": cast_id, "role": role, "speaker": speaker, "story": story, "presence": "voice only" if re.search(r"narrat|announcer|^voice$", c["cue"], re.I) else "on screen", "status": "draft"}
+        match = voices.get(speaker) or []
+        if len(match) == 1:  # one voice with that name: the character speaks in it (two with the same name: not guessed)
+            data["voice"] = match[0]
         out.append(("cast-member", (f"{story}-{speaker}", c["name"], {**data, **{k: v for k, v in said.items() if v}})))
     want = {b[2]["scene"] for b in plan["beats"] if b[2].get("scene")} | {add["scene"] for _r, add in link if add.get("scene")}
     have_scenes = {e["slug"] for e in _all(ctx.creds, {"entry_type": "scene", "data": {"story": story}})}
@@ -860,7 +867,7 @@ def _implied(ctx: Context, story: str, story_row: dict, fplan, plan: dict, link:
         for i, cue in enumerate(beat.get("sounds") or [], 1):
             slug = f"{story}-sound-{number}-{i}"
             if slug not in have_sounds:
-                out.append(("sound", (slug, cue["title"], {"story": story, "kind": cue["kind"], "prompt": cue["prompt"], "source": "generated", "status": "draft"})))
+                out.append(("sound", (slug, cue["title"], {"story": story, "kind": cue["kind"], "prompt": cue["prompt"], "source": "generated", "status": "draft", **({"volume": cue["volume"]} if cue.get("volume") is not None else {})})))
     score = f"{story}-score"
     if not str((story_row.get("dataJson") or {}).get("music") or "").strip() and score not in have_sounds:  # a placeholder for the music under the film: delete it if there is no score
         said = " ".join(c.summary for c in fplan.chapters if c.summary)

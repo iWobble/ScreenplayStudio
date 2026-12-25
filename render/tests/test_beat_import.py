@@ -90,11 +90,14 @@ class FakeMarvin:
         self.story = {"id": "e0", "slug": "s", "dataJson": {"script": script}}
         self.records = {slug: {"id": f"id-{slug}", "slug": slug, "title": "old", "dataJson": {"story": "s"}} for slug in have} if not isinstance(have, dict) else have
         self.made, self.patched, self.deleted = [], [], []
+        self.voices: list[dict] = []  # the workspace's Voice records: a new Character takes the one that carries its name
 
     def query(self, creds, spec, limit=100):
         if "entries" in spec:
             return [self.story] if spec["entries"] in (self.story["slug"], self.story["id"]) else []
         kind = spec["entry_type"]
+        if kind == "voice":
+            return list(self.voices)
         want = {"beat": "-beat-", "chapter": "-chapter-"}.get(kind, "-line-")
         assert spec["data"] == {"story": "s"}
         return [r for slug, r in self.records.items() if want in slug]
