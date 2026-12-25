@@ -5,7 +5,7 @@ Pure functions over the story's records; the job that reads them from Marvin and
 from pathlib import Path
 
 from . import manifest, numbering, video_notes
-from .marvin_pull import timing_of, transition_of
+from .marvin_pull import cut_in_of, timing_of, transition_of
 
 
 def _d(row: dict) -> dict:
@@ -31,12 +31,14 @@ def _laid(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) 
         unknown = any(not float(_d(ln).get("duration_seconds") or 0) for ln in held)  # a line with no take: how long the beat lasts is not known
         timing = timing_of(beat, story)
         transition = transition_of(beat, story)
+        asked = cut_in_of(beat, story)  # a cut-in lasts as long as its words: where the beats after it fall depends on it
         lines = [manifest.Line(str(_d(ln).get("text") or ""), duration=float(_d(ln).get("duration_seconds") or 0), nudge=float(_d(ln).get("nudge") or 0)) for ln in held]
         shots.append(
             manifest.Shot(
                 id=str(beat.get("number")), still=Path(), hold=float(beat.get("hold_seconds") or 0), lines=lines,
                 lead=timing.get("lead", manifest.LEAD), gap=timing.get("gap", manifest.GAP), tail=timing.get("tail", manifest.TAIL),
                 **{k: v for k, v in transition.items() if k in ("transition", "transition_seconds")},
+                chapter=str(beat["chapter"]) if beat.get("chapter") else None, cut_in=manifest.CutIn(asked.get("seconds"), asked.get("fade", 0.0)) if asked else None,
             )
         )
         numbers.append(str(beat.get("number")))
@@ -53,7 +55,7 @@ def positions(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: di
     is placed only while every line before it is recorded: the first beat with a line that has no take is the last one placed (it starts where
     the beat before ends, but nobody can say where anything after it falls). Sound effects that ring over are not counted, so a place is the render's to the nearest second or so."""
     numbers, timeline, _complete = _laid(beats, lines_by_beat, story)
-    return {number: planned.start for number, planned in zip(numbers, timeline.shots, strict=True)} if timeline else {}
+    return {number: timeline.comes_in(planned) for number, planned in zip(numbers, timeline.shots, strict=True)} if timeline else {}
 
 
 def _kind_and_name(beat: dict) -> tuple[str, str]:
@@ -169,7 +171,7 @@ def planned_report(beats: list[dict], lines_by_beat: dict[str, list[dict]], stor
     recorded the film's length is known, and a planned start at or past its end (an At note written for a longer outline, or for a sample cut out of
     one) is said to be out of reach, not measured as a number of seconds early."""
     numbers, timeline, complete = _laid(beats, lines_by_beat, story)
-    where = {number: planned.start for number, planned in zip(numbers, timeline.shots, strict=True)} if timeline else {}
+    where = {number: timeline.comes_in(planned) for number, planned in zip(numbers, timeline.shots, strict=True)} if timeline else {}
     length = timeline.duration if timeline and complete else None
     out: list[str] = []
     for beat in sorted(beats, key=lambda b: numbering.order_key(b.get("number"))):

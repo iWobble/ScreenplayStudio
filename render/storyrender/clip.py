@@ -192,16 +192,16 @@ def trim(clip: Clip) -> str:
     return f"trim=start={clip.start:.4f}{end},"
 
 
-def video_filter(clip: Clip, index: int, size: tuple[int, int], fps: int, shown: float, into: str, out: str) -> str:
+def video_filter(clip: Clip, index: int, size: tuple[int, int], fps: int, shown: float, into: str, out: str, tag: str = "") -> str:
     """The filter graph part that lays the clip (input `index`) over the shot's picture (label `into`) and leaves it as `out`. The clip is cut to its
     part, cropped square from its centre, scaled, framed by a soft border, masked to its shape, faded away over its last moments and laid in its
     corner from the picture's first frame; once it ends the picture shows alone. `shown` is how long the picture is up (a clip that outlasts its
-    picture is cut with it)."""
+    picture is cut with it). `tag` is added to the graph's own labels, so several clips may be laid in one graph (a film's cut-ins)."""
     if clip.look == "full":
         width, height = size
         return ";".join([
-            f"[{index}:v]setpts=PTS-STARTPTS,{trim(clip)}setpts=PTS-STARTPTS,fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=rgba[clipv]",
-            f"{into}format=rgba[clipb];[clipb][clipv]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:format=auto,format=yuv420p{out}",
+            f"[{index}:v]setpts=PTS-STARTPTS,{trim(clip)}setpts=PTS-STARTPTS,fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=rgba[clipv{tag}]",
+            f"{into}format=rgba[clipb{tag}];[clipb{tag}][clipv{tag}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:format=auto,format=yuv420p{out}",
         ])  # fmt: skip
     b = box(clip, size)
     side, outer, border = b.side, b.outer, b.border
@@ -213,15 +213,15 @@ def video_filter(clip: Clip, index: int, size: tuple[int, int], fps: int, shown:
     still = f"r={fps}:d={1 / fps:.6f}"  # one frame: a mask or a plate is the same for every frame, and is held after its one frame
     return ";".join([
         f"[{index}:v]setpts=PTS-STARTPTS,{trim(clip)}setpts=PTS-STARTPTS,fps={fps},crop='min(iw,ih)':'min(iw,ih)',scale={side}:{side},setsar=1,"
-        f"pad={outer}:{outer}:{border}:{border}:color={BORDER_COLOUR},format=gbrp[clipv]",
-        f"color=c={BORDER_COLOUR}:s={outer}x{outer}:{still},format=gbrp[clipw]",
-        f"color=c=black:s={outer}x{outer}:{still},format=gray,geq=lum='{_alpha(side, centre, inner_r, 1)}',format=gbrp[clipm]",
-        "[clipw][clipv][clipm]maskedmerge[clipf]",  # the clip inside its shape, the border colour around it
+        f"pad={outer}:{outer}:{border}:{border}:color={BORDER_COLOUR},format=gbrp[clipv{tag}]",
+        f"color=c={BORDER_COLOUR}:s={outer}x{outer}:{still},format=gbrp[clipw{tag}]",
+        f"color=c=black:s={outer}x{outer}:{still},format=gray,geq=lum='{_alpha(side, centre, inner_r, 1)}',format=gbrp[clipm{tag}]",
+        f"[clipw{tag}][clipv{tag}][clipm{tag}]maskedmerge[clipf{tag}]",  # the clip inside its shape, the border colour around it
         f"color=c=black:s={outer}x{outer}:{still},format=gray,"  # the clip solid, its border a little see-through and soft at its edge
-        f"geq=lum='max({_alpha(side, centre, inner_r, 1)},{BORDER_OPACITY:g}*{_alpha(outer, centre, outer_r, max(1.5, border * 0.6))})'[clipa]",
-        f"[clipf]format=gbrap[clipg];[clipg][clipa]alphamerge,"
-        f"fade=t=out:st={max(plays - fade, 0):.3f}:d={fade:.3f}:alpha=1[clipp]",
-        f"{into}format=rgba[clipb];[clipb][clipp]overlay=x={b.x}:y={b.y}:eof_action=pass:format=auto,format=yuv420p{out}",
+        f"geq=lum='max({_alpha(side, centre, inner_r, 1)},{BORDER_OPACITY:g}*{_alpha(outer, centre, outer_r, max(1.5, border * 0.6))})'[clipa{tag}]",
+        f"[clipf{tag}]format=gbrap[clipg{tag}];[clipg{tag}][clipa{tag}]alphamerge,"
+        f"fade=t=out:st={max(plays - fade, 0):.3f}:d={fade:.3f}:alpha=1[clipp{tag}]",
+        f"{into}format=rgba[clipb{tag}];[clipb{tag}][clipp{tag}]overlay=x={b.x}:y={b.y}:eof_action=pass:format=auto,format=yuv420p{out}",
     ])  # fmt: skip
 
 

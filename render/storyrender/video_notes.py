@@ -8,6 +8,7 @@ that has no note. A beat whose record holds none of the fields is exported as be
 
 import re
 
+from . import cut_ins
 from . import fountain as F
 from .manifest import MAX_NUDGE
 
@@ -217,15 +218,30 @@ def to_fill(data: dict, text: str) -> dict:
     return out
 
 
+def _openers(plan: "F.Plan") -> set[str]:
+    """The numbers of the beats of a plan with nothing before them to cut over: the first of the story and the first of each chapter."""
+    out: set[str] = set()
+    before = None
+    for n, (chapter, number, _beat) in enumerate(plan.rows()):
+        if n == 0 or (chapter is not None and chapter is not before):
+            out.add(number)
+        before = chapter
+    return out
+
+
 def attach(imp: dict, plan: "F.Plan", story: "dict | None" = None) -> None:
     """Fill the records an import is about to make (see `fountain.attach_source`) from each beat's own notes: its Screen or Clip note, its At and
     Pause notes, and the Pause, Nudge and Fit notes around its lines."""
     by_number = {n: b for _c, n, b in plan.rows()}
+    opening = _openers(plan)
     for _slug, _title, data in imp["beats"]:
         beat = by_number.get(str(data.get("number")))
         if beat and beat.get("fountain"):
             data.update(to_fill(data, beat["fountain"]))
             data.update(timing_to_fill(data, beat, story or {}, fresh=True))
+            found = own(beat["fountain"])
+            if found and cut_ins.asks_for_it(found[0]) and str(data.get("number")) not in opening and _empty(data, "cut_in"):
+                data["cut_in"] = True  # a screen or clip that gives its seconds, made now, cuts in over the narration (v245); one that exists is never changed by an import
     for slug, _title, data in imp["lines"]:
         m = re.search(r"-line-(.+)-(\d+)$", slug)
         beat = by_number.get(m.group(1)) if m else None

@@ -8,6 +8,7 @@ One image, `screenplay-studio-worker`, holds every kind of job the Screenplay St
 | `script` | the screenplay: Fountain, PDF (Courier 12), HTML and a breakdown |
 | `import-beats` | a story's Fountain into chapters, beats, lines, characters, scenes and sounds |
 | `import-voices` | the ElevenLabs voices into voice records |
+| `cut-in-screens` | a story's screenshot and clip beats that say their seconds moved over to cut-ins (Cut in ticked: the picture is laid over the narration for those seconds), or back with `undo`; light, it only reads the beats and ticks a box (v245) |
 | `convert-audio` | a recording a browser made (webm, ogg) into an mp3 or m4a, and the entry's field pointed at it |
 | `measure-audio` | the real length of the recording in an entry's audio field (a browser's webm has none in its header: it is decoded), written to the entry's `duration_seconds`; the file is not changed. A length the field refuses (a limit in the content model) is not written: the job still ends done, with the length in its result and Marvin's reason in its log |
 | `describe-audio` | what a take's recording says about itself: its make, loudness (LUFS), average level, loudest moment, noise floor, clipping, the silence before and after, and where it came from (when the take does not say); the file is not changed |
