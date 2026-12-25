@@ -149,14 +149,14 @@ Three ships left the old sun behind.
 
 - Name each sound yourself: `[[Sound: timber grinding against rock at 0.4s.]]` (seconds into the picture; leave `at` off for the start). Describe the **sound**, not the story: "a single sharp splash", not "Chet falls in". When a picture has `[[Sound:]]` notes, only those are made.
 - Without a note, the import reads `the sound of X`, `a X sound` and a loud capitalised word, and keeps the sentence as the prompt.
-- A Sound note may carry options after the words, separated by `|`: `[[Sound: keyboard fumble | wait | +1.5s | vol 2]]`. The words before the first `|` are the prompt; `+1.5s` is how long after the beat starts (like `at 1.5s`) and `vol 2` is the volume. Other options (`wait`, `even`, `hold 4.5s`, `trim 5s`) are for a video pipeline and are kept with the beat's text.
+- A Sound note may carry options after the words, separated by `|`: `[[Sound: keyboard-fumble | hold 4s | trim 5s | -0.5s | vol 0.7]]`. The words before the first `|` are the prompt. `+1.5s` / `-0.5s` is how long after (or before) its place it starts (like `at 1.5s`); `vol 0.7` is the **use's** volume, kept on the placement (a gain in the mix, over 1 is louder), never on the library Sound; `trim 5s` plays only that much of the take and fades it out over 1.2 s; `hold 4s` is a pause of that long at its place (see Pause) while the sound plays on; `wait` is stored on the placement (the render does not hold the film for it yet: use `hold` where the length is known); `even` and a plain `3s` are kept in the note as written. A note with options plays on over what follows (it never lengthens its beat) unless it says `wait`; a note with none is as it always was. A Sound note **after a line** is that line's: it sounds at the end of the line (a cue row on it), not from the start of the picture. Any other option is a look in the check (`sound-option`).
 - Lyrics start with `~`; they become one music Sound.
 - Rain, thunder, wind and waves in a place's action make its **ambience** bed. Describe the weather once per place.
 - The score is a placeholder made for every story: delete it if there is none.
 
 ## 8. Notes
 
-`[[ anything ]]` is removed before pictures, narration and subtitles, so it is safe for comments. Only `Hold:`, `Sound:`, `Pic:`, `Camera:` (among a speech's words), `Info card:`, `Changes:`, `Nudge:`, `Screen:` and `Clip:` notes are acted on (a Pic note starts a picture; the last two fill the beat's info card and changes: see section 6). A note must have no blank line inside. Do not put story in a note.
+`[[ anything ]]` is removed before pictures, narration and subtitles, so it is safe for comments. Only `Hold:`, `Sound:`, `Pic:`, `Camera:` (among a speech's words), `Info card:`, `Changes:`, `Nudge:`, `Screen:`, `Clip:`, `Pause:`, `At:` and `Fit:` notes are acted on (a Pic note starts a picture; the last two fill the beat's info card and changes: see section 6). A note must have no blank line inside. Do not put story in a note.
 
 ### Which voice speaks
 
@@ -173,6 +173,13 @@ A beat that shows a screenshot or a screen recording a person captures, not a pi
 - **Screenplay: make the capture list** writes the story's **Capture list**: each file (a name used by several beats once), its beat, what to capture, where it falls on the film once the lines are recorded, and whether it is there.
 - A **draft** shows a labelled card (SCREENSHOT NEEDED or CLIP NEEDED, the name, the words, the file name to save) for a beat whose file is not there; a **full render** stops with no still, as for any beat.
 - The complete script writes the note as written while the fields still say what it says, writes it again from the fields once you change one (keeping `stage:`), and writes it for a beat you made in the form. A story brought in before v241 exports its notes as written. The checks `screen-unread`, `clip-trim`, `screen-twice` and `screen-after-speech` are looks, never errors.
+
+#### Timing notes: `[[Pause: 3s]]`, `[[At: 1:30 | Label]]`, `[[Fit: 5s]]` (v242)
+
+- **Pause** is silence at its place, read into fields the render and the Timeline already know: before a speech it is added to that line's **Nudge** (with its own `[[Nudge:]]` note; the lines after follow it, up to 10 s); after the last speech of a picture it lengthens the beat's **tail** (the story's line tail, else 0.35 s, plus the pause); in a picture nobody speaks in it is the **hold** (at least that long). A Sound note's `hold 4s` counts the same way.
+- **At** under a scene heading is the beat's **Planned start** (`1:30` is 90 s). The film does not change: **Screenplay: check a story is ready** and the capture list say how far each beat falls from its plan once the lines are recorded.
+- **Fit** right after a line is that line's **Fit to**. It is kept and written back; the render does not speed up or pad a take to it yet, and the readiness check says when a take is longer.
+- The complete script writes each as written while the field says the same, again from the field once you change it (a Pause is written as written and the Nudge note holds only what the pauses do not cover), and for a story brought in before v242 as before. A note that gives no time (`[[Pause: a while]]`, `[[At: the docks]]`) is only a note, and a look in the check (`pause-value`, `at-value`, `fit-value`; `fit-nowhere` for a Fit with no speech above it).
 
 ### What the *complete* script carries back (v204)
 
