@@ -9,6 +9,7 @@ that has no note. A beat whose record holds none of the fields is exported as be
 import re
 
 from . import fountain as F
+from .manifest import MAX_NUDGE
 
 KINDS = ("screen", "clip")
 _SECONDS = re.compile(r"(\d+(?:\.\d+)?|\.\d+)\s*s?", re.I)
@@ -154,13 +155,20 @@ def to_fill(data: dict, text: str) -> dict:
     return out
 
 
-def attach(imp: dict, plan: "F.Plan") -> None:
-    """Fill the records an import is about to make (see `fountain.attach_source`) from each beat's own Screen or Clip note."""
+def attach(imp: dict, plan: "F.Plan", story: "dict | None" = None) -> None:
+    """Fill the records an import is about to make (see `fountain.attach_source`) from each beat's own notes: its Screen or Clip note, its At and
+    Pause notes, and the Pause, Nudge and Fit notes around its lines."""
     by_number = {n: b for _c, n, b in plan.rows()}
     for _slug, _title, data in imp["beats"]:
         beat = by_number.get(str(data.get("number")))
         if beat and beat.get("fountain"):
             data.update(to_fill(data, beat["fountain"]))
+            data.update(timing_to_fill(data, beat, story or {}, fresh=True))
+    for slug, _title, data in imp["lines"]:
+        m = re.search(r"-line-(.+)-(\d+)$", slug)
+        beat = by_number.get(m.group(1)) if m else None
+        if beat and 0 < int(m.group(2)) <= len(beat.get("lines") or []):
+            data.update(line_to_fill(data, beat, int(m.group(2)) - 1, fresh=True))
 
 
 # --- writing it back ----------------------------------------------------------------------------------------------------------------------
@@ -219,6 +227,146 @@ def write(d: dict, text: object) -> tuple[str, str]:
     return _from_fields(d, found[0]["extras"] if found else []), found[1] if found else ""
 
 
+# --- Pause, At and Fit (v242) ------------------------------------------------------------------------------------------------------------
+
+
+_NUMBER = r"(\d+(?:\.\d+)?|\.\d+)"
+_PAUSE = re.compile(rf"pause\s*:\s*{_NUMBER}\s*s?\s*\.?", re.I)
+_FIT = re.compile(rf"fit\s*:\s*{_NUMBER}\s*s?\s*\.?", re.I)
+_AT = re.compile(r"at\s*:\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s*(?:\|\s*(.*?))?\s*", re.I | re.S)
+_STORY_TAIL = 0.35  # the renderer's own tail (manifest.TAIL), when the story sets none
+
+
+def notes_in(text: str) -> list[str]:
+    """The words of each note standing alone on a line of `text`, in order."""
+    return [m["text"].strip() for ln in str(text or "").replace("\r\n", "\n").split("\n") if (m := F._NOTE_LINE.fullmatch(ln))]
+
+
+def pause_of(words: str) -> "float | None":
+    """A `Pause: 3s` note's seconds (the `s` and a full stop are optional); None for any other note."""
+    m = _PAUSE.fullmatch(words.strip())
+    return float(m.group(1)) if m else None
+
+
+def pauses(text: str) -> float:
+    """The seconds of every Pause note standing alone on a line of `text`, added up."""
+    return round(sum(s for w in notes_in(text) if (s := pause_of(w)) is not None), 4)
+
+
+def fit_of(words: str) -> "float | None":
+    """A `Fit: 5s` note's seconds, or None."""
+    m = _FIT.fullmatch(words.strip())
+    return float(m.group(1)) if m else None
+
+
+def at_of(words: str) -> "tuple[float, str] | None":
+    """An `At: 1:30 | Label` note as (seconds into the film, label); None when it does not say a time as `M:SS` (or `H:MM:SS`)."""
+    m = _AT.fullmatch(words.strip())
+    if not m or int(m.group(3)) > 59 or (m.group(1) and int(m.group(2)) > 59):
+        return None
+    return (int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)), (m.group(4) or "").strip()) if m.group(1) else (int(m.group(2)) * 60 + int(m.group(3)), (m.group(4) or "").strip())
+
+
+def clock(seconds: float) -> str:
+    """Seconds as `M:SS` (`H:MM:SS` from an hour)."""
+    total = round(seconds)
+    return f"{total // 3600}:{total // 60 % 60:02d}:{total % 60:02d}" if total >= 3600 else f"{total // 60}:{total % 60:02d}"
+
+
+def trailing(line_text: str) -> str:
+    """A line's own text after its first line (the speaker's cue): the words, then the notes that follow them up to the next element."""
+    return "\n".join(str(line_text or "").replace("\r\n", "\n").split("\n")[1:])
+
+
+def _lines_of(beat: dict) -> list[dict]:
+    return [ln for ln in beat.get("lines") or [] if isinstance(ln, dict)]
+
+
+def pause_before(beat: dict, index: int) -> float:
+    """The Pause notes right before a beat's line (counting from 0): in the beat's head for the first line, else after the line above."""
+    held = _lines_of(beat)
+    return pauses(head_of(beat.get("fountain") or "")) if index == 0 else pauses(trailing(held[index - 1].get("fountain") or "")) if 0 < index <= len(held) else 0.0
+
+
+def fit_after(line: dict) -> "float | None":
+    """The seconds of the first Fit note after a line's words (it is that line's)."""
+    return next((s for w in notes_in(trailing(line.get("fountain") or "")) if (s := fit_of(w)) is not None), None)
+
+
+def planned_of(text: str) -> "tuple[float, str, str] | None":
+    """The beat's own At note: the first in its head that reads, as (seconds, label, the line as written)."""
+    for ln in head_of(text).split("\n"):
+        m = F._NOTE_LINE.fullmatch(ln)
+        if m and (found := at_of(m["text"])):
+            return found[0], found[1], ln.strip()
+    return None
+
+
+def timing_to_fill(data: dict, beat: dict, story: dict, *, fresh: bool = False) -> dict:
+    """What a beat's Pause and At notes give its fields: `planned_start` (the At note in its head), `tail_seconds` (the story's line tail, else the
+    renderer's 0.35 s, and the Pause notes after its last line) and, for a beat nobody speaks in, `hold_seconds` (at least the Pause notes in it).
+    Only where empty; a hold a new beat already has from a Hold note stays when it is the longer."""
+    out: dict = {}
+    text = beat.get("fountain") or ""
+    if (at := planned_of(text)) and _empty(data, "planned_start"):
+        out["planned_start"] = at[0]
+    held = _lines_of(beat)
+    if held:
+        if (after := pauses(trailing(held[-1].get("fountain") or ""))) and _empty(data, "tail_seconds"):
+            try:
+                tail = float(story.get("line_tail")) if story.get("line_tail") not in (None, "") else _STORY_TAIL
+            except (TypeError, ValueError):
+                tail = _STORY_TAIL
+            out["tail_seconds"] = round(tail + after, 4)
+    elif (silent := pauses(head_of(text))) and (_empty(data, "hold_seconds") or (fresh and float(data.get("hold_seconds") or 0) < silent)):
+        out["hold_seconds"] = silent
+    return out
+
+
+def line_to_fill(data: dict, beat: dict, index: int, *, fresh: bool = False) -> dict:
+    """What the notes around a beat's line (counting from 0) give its fields: `nudge` (its Nudge note and the Pause notes before it, added up) and
+    `fit_seconds` (the Fit note after it), each only where empty (a new line already holds its Nudge note's value: `fresh` adds the pauses to it)."""
+    held = _lines_of(beat)
+    out: dict = {}
+    if (before := pause_before(beat, index)) and (fresh or _empty(data, "nudge")):
+        out["nudge"] = max(-MAX_NUDGE, min(MAX_NUDGE, round(float((held[index] if index < len(held) else {}).get("nudge") or 0) + before, 4)))  # (the most a line can be moved)
+    if index < len(held) and (fit := fit_after(held[index])) is not None and _empty(data, "fit_seconds"):
+        out["fit_seconds"] = fit
+    return out
+
+
+def write_at(d: dict, text: object, title: str) -> tuple[str, str]:
+    """The beat's At note for the complete script, as `write` does for a screenshot: (the note to write, the line of the text it replaces). Nothing
+    when the beat has no planned start; the note as written while it says the planned start; else `[[At: M:SS | label]]` from the field, with the
+    label the written note had (else the scene's title)."""
+    if _empty(d, "planned_start"):
+        return "", ""
+    try:
+        want = float(d["planned_start"])
+    except (TypeError, ValueError):
+        return "", ""
+    found = planned_of(str(text or ""))
+    if found and abs(found[0] - want) < 0.5:
+        return "", ""
+    label = (found[1] if found else "") or title
+    return f"[[At: {clock(want)}{' | ' + label if label else ''}]]", found[2] if found else ""
+
+
+def fit_notes(d: dict, notes: list[str]) -> list[str]:
+    """A line's trailing notes for the complete script with its Fit note kept as written while `fit_seconds` says the same, rewritten from the field
+    once it differs, and written from the field when there is no note; untouched when the line holds no `fit_seconds`."""
+    if _empty(d, "fit_seconds"):
+        return notes
+    try:
+        want = float(d["fit_seconds"])
+    except (TypeError, ValueError):
+        return notes
+    have = [n for n in notes if (m := re.fullmatch(r"\[\[(.*)\]\]", n)) and fit_of(m.group(1)) is not None]
+    if have and abs(fit_of(re.fullmatch(r"\[\[(.*)\]\]", have[0]).group(1)) - want) < 0.05:
+        return notes
+    return [f"[[Fit: {_g(want)}s]]", *[n for n in notes if n not in have]]
+
+
 # --- the check ---------------------------------------------------------------------------------------------------------------------------
 
 
@@ -238,7 +386,9 @@ def findings(text: str) -> list[tuple[int, str, str, str]]:
             heads, spoken = 0, False
             continue
         if F._NOTE_LINE.fullmatch(ln):
-            m = _NOTE.fullmatch(F._NOTE_LINE.fullmatch(ln)["text"].strip())
+            words = F._NOTE_LINE.fullmatch(ln)["text"].strip()
+            out += _timing_findings(n + 1, words, spoken)
+            m = _NOTE.fullmatch(words)
             if m:
                 out += _judge(n + 1, m.group(1).lower(), m.group(2), spoken, heads)
                 heads += 0 if spoken or not _read(m.group(1).lower(), m.group(2)) else 1
@@ -254,6 +404,23 @@ def findings(text: str) -> list[tuple[int, str, str, str]]:
         elif spoken:
             heads, spoken = 0, False  # action after a speech is a picture of its own
     return out
+
+
+def _timing_findings(row: int, words: str, spoken: bool) -> list[tuple[int, str, str, str]]:
+    """What is worth a look in a Pause, At or Fit note: one that gives no time (it stays a plain note), and a Fit with no speech above it."""
+    kind = re.match(r"(pause|at|fit)\s*:", words, re.I)
+    if not kind:
+        return []
+    name = kind.group(1).lower()
+    if name == "pause" and pause_of(words) is None:
+        return [(row, "pause-value", f"`[[{words}]]` does not say how long, so it is only a note and adds no silence", "write the seconds: `[[Pause: 3s]]`")]
+    if name == "at" and at_of(words) is None:
+        return [(row, "at-value", f"`[[{words}]]` is not a time as M:SS, so it is only a note and sets no planned start", "write it as `[[At: 1:30 | Label]]`")]
+    if name == "fit" and fit_of(words) is None:
+        return [(row, "fit-value", f"`[[{words}]]` does not say how many seconds, so it is only a note", "write the seconds: `[[Fit: 5s]]`")]
+    if name == "fit" and not spoken:
+        return [(row, "fit-nowhere", "this Fit note has no speech above it in its picture, so it fits nothing", "put it right after the line it is for")]
+    return []
 
 
 def _judge(row: int, kind: str, body: str, spoken: bool, heads: int) -> list[tuple[int, str, str, str]]:

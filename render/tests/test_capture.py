@@ -110,3 +110,11 @@ def test_a_beat_takes_the_one_asset_of_its_name_and_two_of_that_name_are_reporte
     dry = Marvin([_beat("01", **SCREEN)], assets=assets)
     _run(monkeypatch, tmp_path, dry, dry_run="yes")
     assert not [p for p, _ in dry.patched if "/b" in p]  # a dry run links nothing
+
+
+def test_the_list_says_how_far_each_beat_falls_from_its_planned_start(monkeypatch, tmp_path):
+    fake = Marvin([_beat("01", planned_start=0), _beat("02", **SCREEN, planned_start=3)], [_line("01", 1, 4.0), _line("02", 1, 2.0)])
+    _run(monkeypatch, tmp_path, fake, link="no")
+    note = _note(fake)
+    assert "beat 01 is planned at 0:00 and falls at 0:00: on time" in note and "beat 02 is planned at 0:03 and falls at 0:05: 2 s late" in note
+    assert "| 02 | `login-page.png` | screenshot | 0:05 |" in note  # and where its screen falls

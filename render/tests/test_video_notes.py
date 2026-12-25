@@ -182,3 +182,197 @@ def test_a_capture_beat_is_never_picked_for_a_still():
         tests = [*flow.get("conditions", []), *[c for a in flow["actions"] for c in ([a["when"]] if isinstance(a.get("when"), dict) else a.get("when") or [])]]
         for field in ("screen", "clip_name"):
             assert {"field": f"entry.data.{field}", "op": "shorter_than", "value": 1} in tests, (slug, field)  # nothing there: length 0
+
+
+# --- Pause, At and Fit (v242) ------------------------------------------------------------------------------------------------------------------
+
+TIMED = """Title: Timing Test
+Credit: Written by
+Author: A Writer
+
+INT. LAB - DAY
+
+[[At: 1:30 | Cold open]]
+[[Pic: A desk.]]
+
+[[Pause: 2s]]
+
+NARRATOR
+First line.
+
+[[Pause: 1s]]
+[[Nudge: 0.5]]
+
+NARRATOR
+Second line.
+
+[[Fit: 4s]]
+[[Pause: 3s]]
+
+[[Pic: A silent view.]]
+The room is empty.
+
+[[Pause: 5s]]
+"""
+
+
+def _lines(fake) -> dict[str, dict]:
+    return {ln["slug"].replace("s-line-", ""): ln["dataJson"] for held in _made(fake)["lines"].values() for ln in held}
+
+
+def test_a_pause_before_a_speech_is_that_lines_nudge_and_the_lines_after_follow(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    lines = _lines(fake)
+    assert lines["01-1"]["nudge"] == 2.0  # the Pause above the first speech of the beat
+    assert lines["01-2"]["nudge"] == 1.5  # a Pause of 1 s and a Nudge note of 0.5: they add up
+    assert video_notes.pauses("[[Pause: 2s]]\n[[Pause: 0.5]]\n[[Sentence: x]]\n") == 2.5  # `s` is optional, other notes are not pauses
+
+
+def test_a_pause_and_a_nudge_note_on_one_line_add_up(casting):
+    text = TIMED.replace("[[Pause: 2s]]", "[[Pause: 2s]]\n[[Nudge: -0.25]]", 1)
+    fake, ctx = casting(text)
+    run(ctx)
+    assert _lines(fake)["01-1"]["nudge"] == 1.75
+    fake2, ctx2 = casting(TIMED.replace("[[Pause: 2s]]\n\n", ""))
+    run(ctx2)
+    assert "nudge" not in _lines(fake2)["01-1"]  # no pause, no nudge: nothing is written
+
+
+def test_a_pause_after_the_last_line_lengthens_the_tail(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    one = _beats(fake)[0]
+    assert one["tail_seconds"] == 3.35  # the renderer's 0.35 s and the 3 s of the Pause
+    fake2, ctx2 = casting(TIMED)
+    fake2.story["dataJson"]["line_tail"] = 0.6
+    run(ctx2)
+    assert _beats(fake2)[0]["tail_seconds"] == 3.6  # the story's own tail
+
+
+def test_a_pause_in_a_silent_beat_is_its_hold(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    silent = _beats(fake)[1]
+    assert silent["hold_seconds"] == 5.0
+    again = TIMED.replace("The room is empty.\n\n[[Pause: 5s]]", "The room is empty.\n\n[[Hold: 8s.]]\n[[Pause: 5s]]")
+    fake2, ctx2 = casting(again)
+    run(ctx2)
+    assert _beats(fake2)[1]["hold_seconds"] == 8.0  # a hold that is longer stays: the pause is at least that long, not on top
+
+
+def test_pauses_are_written_back_as_written_while_the_nudge_agrees_and_as_a_nudge_once_changed(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    records = _made(fake)
+    text = script.fountain_complete(records)
+    assert text.count("[[Pause: 2s]]") == 1 and text.count("[[Pause: 1s]]") == 1 and "[[Nudge: 2]]" not in text  # the pause is the nudge: no Nudge note for that part
+    assert text.count("[[Nudge: 0.5]]") == 1 and text.index("[[Pause: 1s]]") < text.index("[[Nudge: 0.5]]") < text.index("Second line.")
+    again, ctx2 = casting(text)
+    run(ctx2)
+    assert {k: v["nudge"] for k, v in _lines(again).items() if v.get("nudge")} == {"01-1": 2.0, "01-2": 1.5}  # the same nudges
+    records["lines"]["s-beat-01"][0]["dataJson"]["nudge"] = 3  # changed in the form
+    changed = script.fountain_complete(records)
+    assert "[[Nudge: 1]]" in changed  # what the pause no longer covers is a Nudge note
+    third, ctx3 = casting(changed)
+    run(ctx3)
+    assert _lines(third)["01-1"]["nudge"] == 3.0
+    records["lines"]["s-beat-01"][0]["dataJson"]["nudge"] = 0  # a nudge of none, set under a Pause of 2 s: it cancels it
+    assert "[[Nudge: -2]]" in script.fountain_complete(records)
+    records["lines"]["s-beat-01"][0]["dataJson"].pop("nudge")  # no nudge at all (a story from before): the pause stands as written, nothing is added
+    assert "[[Nudge: -2]]" not in script.fountain_complete(records) and script.fountain_complete(records).count("[[Pause: 2s]]") == 1
+
+
+def test_an_at_note_sets_the_planned_start_of_the_beat_under_the_heading(casting):
+    assert video_notes.at_of("At: 1:30 | Cold open") == (90.0, "Cold open") and video_notes.at_of("At: 0:07") == (7.0, "") and video_notes.at_of("At: 1:02:03")[0] == 3723.0
+    assert video_notes.at_of("At: the docks") is None and video_notes.at_of("At: 1:75") is None
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    assert _beats(fake)[0]["planned_start"] == 90.0 and "planned_start" not in _beats(fake)[1]
+    text = script.fountain_complete(_made(fake))
+    assert "[[At: 1:30 | Cold open]]" in text and text.index("INT. LAB") < text.index("[[At: 1:30") < text.index("[[Pic: A desk.]]")  # as written, under the heading
+    records = _made(fake)
+    records["beats"][0]["dataJson"]["planned_start"] = 125
+    assert "[[At: 2:05 | Cold open]]" in script.fountain_complete(records)  # changed: written again from the field, the label kept
+    for b in records["beats"]:
+        b["dataJson"].pop("fountain", None)
+    assert "[[At: 2:05 | Lab]]" in script.fountain_complete(records)  # made in the form: the scene's title is the label
+
+
+def test_the_report_says_how_late_a_beat_is_against_its_planned_start():
+    from storyrender import capture
+
+    beats = [{"slug": "s-beat-01", "number": "01", "planned_start": 0}, {"slug": "s-beat-02", "number": "02", "planned_start": 5}, {"slug": "s-beat-03", "number": "03", "planned_start": 10}]
+    lines = {"s-beat-01": [{"dataJson": {"duration_seconds": 4.0}}], "s-beat-02": [{"dataJson": {"duration_seconds": 6.0}}], "s-beat-03": [{"dataJson": {"duration_seconds": 1.0}}]}
+    assert capture.planned_report(beats, lines, {}) == [
+        "beat 01 is planned at 0:00 and falls at 0:00: on time",
+        "beat 02 is planned at 0:05 and falls at 0:05: on time",
+        "beat 03 is planned at 0:10 and falls at 0:11: 1 s late",
+    ]
+    lines["s-beat-02"] = [{"dataJson": {"duration_seconds": None}}]  # not recorded: nothing after it can be placed
+    assert capture.planned_report(beats, lines, {}) == ["beat 01 is planned at 0:00 and falls at 0:00: on time", "beat 02 is planned at 0:05 and falls at 0:05: on time"]
+
+
+def test_a_fit_note_is_the_line_above_its(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    lines = _lines(fake)
+    assert lines["01-2"]["fit_seconds"] == 4.0 and "fit_seconds" not in lines["01-1"]
+    text = script.fountain_complete(_made(fake))
+    assert text.index("Second line.") < text.index("[[Fit: 4s]]") < text.index("[[Pause: 3s]]")  # after its line, in its place
+    records = _made(fake)
+    records["lines"]["s-beat-01"][1]["dataJson"]["fit_seconds"] = 6
+    assert "[[Fit: 6s]]" in script.fountain_complete(records) and "[[Fit: 4s]]" not in script.fountain_complete(records)
+    records["lines"]["s-beat-01"][1]["dataJson"].pop("fit_seconds")
+    assert "[[Fit: 4s]]" in script.fountain_complete(records)  # no field: left as written
+    assert video_notes.fit_of("Fit: 5s") == 5.0 and video_notes.fit_of("Fit: soon") is None
+
+
+def test_a_note_that_does_not_read_is_only_a_note_and_stops_no_import(casting):
+    text = TIMED.replace("[[Pause: 2s]]", "[[Pause: a while]]").replace("[[At: 1:30 | Cold open]]", "[[At: the docks]]").replace("[[Fit: 4s]]", "[[Fit: soon]]")
+    fake, ctx = casting(text)
+    run(ctx)
+    assert "nudge" not in _lines(fake)["01-1"] and "planned_start" not in _beats(fake)[0] and "fit_seconds" not in _lines(fake)["01-2"]
+    found = {f.code: f.level for f in validate.check(text)}
+    assert (found["pause-value"], found["at-value"], found["fit-value"]) == ("look", "look", "look")
+    assert not validate.blocking(validate.check(text))
+    assert "[[Pause: a while]]" in script.fountain_complete(_made(fake)) and "[[At: the docks]]" in script.fountain_complete(_made(fake))  # carried as written
+    nowhere = TIMED.replace("[[Pic: A desk.]]\n", "[[Pic: A desk.]]\n[[Fit: 2s]]\n", 1)
+    assert [f.code for f in validate.check(nowhere) if f.code.startswith("fit")] == ["fit-nowhere"]
+
+
+def test_a_story_brought_in_before_this_release_exports_its_pause_at_and_fit_notes_as_written(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    records = _made(fake)
+    for b in records["beats"]:
+        for key in ("planned_start", "tail_seconds", "hold_seconds"):
+            b["dataJson"].pop(key, None)
+    for held in records["lines"].values():
+        for ln in held:
+            for key in ("nudge", "fit_seconds"):
+                ln["dataJson"].pop(key, None)
+    text = script.fountain_complete(records)
+    for kept in ("[[At: 1:30 | Cold open]]", "[[Pause: 2s]]", "[[Pause: 1s]]", "[[Fit: 4s]]", "[[Pause: 3s]]", "[[Pause: 5s]]"):
+        assert text.count(kept) == 1, kept  # each once, as written
+    assert "[[Nudge" not in text  # no nudge in the records: no Nudge note, and no Nudge note made up from a pause
+    order = [text.index(x) for x in ("First line.", "[[Pause: 1s]]", "Second line.", "[[Fit: 4s]]", "[[Pause: 3s]]")]
+    assert order == sorted(order)
+
+
+def test_a_second_import_fills_the_pause_fit_and_at_fields_of_beats_and_lines_that_are_there_and_empty(casting):
+    fake, ctx = casting(TIMED)
+    run(ctx)
+    _settle(fake)
+    for rec in fake.records.values():
+        for key in ("nudge", "fit_seconds", "planned_start", "tail_seconds", "hold_seconds"):
+            if "-line-01-2" in rec["slug"] and key == "nudge":
+                rec["dataJson"]["nudge"] = 9  # a person's own value stays
+            else:
+                rec["dataJson"].pop(key, None)
+    fake.patched.clear()
+    run(ctx)
+    patched = {slug: body["dataJson"] for slug, body in fake.patched}
+    assert patched["id-s-line-01-1"]["nudge"] == 2.0 and patched["id-s-line-01-2"]["nudge"] == 9
+    assert patched["id-s-line-01-2"]["fit_seconds"] == 4.0
+    assert patched["id-s-beat-01"]["planned_start"] == 90.0 and patched["id-s-beat-01"]["tail_seconds"] == 3.35 and patched["id-s-beat-02"]["hold_seconds"] == 5.0

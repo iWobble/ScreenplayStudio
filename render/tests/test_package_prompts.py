@@ -1064,6 +1064,17 @@ def test_the_capture_list_has_its_field_for_fresh_and_older_workspaces_and_its_w
     check_args("capture-list", {"story": "s"})  # the arguments the workflow sends are the job kind's
 
 
+def test_the_planned_start_and_the_fit_are_fields_for_fresh_and_older_workspaces():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    for slug, kind, key, group in (("beat-planned-start-field", "beat", "planned_start", "Timing"), ("line-fit-field", "speech-line", "fit_seconds", "Sound")):
+        own = next(f for f in blueprints[kind]["payload"]["schema_json"]["fields"] if f["key"] == key)
+        added = blueprints[slug]
+        assert added["kind"] == "entry_fields" and added["payload"]["entry_type"] == kind and added["payload"]["fields"] == [own]
+        assert own["type"] == "number" and own["group"] == group and own["min"] >= 0
+        assert list(blueprints).index(slug) > list(blueprints).index(kind)
+    assert next(f for f in blueprints["speech-line"]["payload"]["schema_json"]["fields"] if f["key"] == "fit_seconds")["max"] == 120
+
+
 def _redo_writes(slug: str) -> set[str]:
     """The statuses a workflow's Redo answer writes (a step after its Keep / Redo question, when Redo was chosen)."""
     return {

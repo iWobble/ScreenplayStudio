@@ -13,6 +13,14 @@ from .marvin_pull import end_transition_of, timing_of, transition_of
 SHOWN = 6  # names listed before "and N more"
 
 
+def _number(row: dict, key: str) -> float:
+    """A row's number field, 0 when it is empty or not a number."""
+    try:
+        return float((row or {}).get(key) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _text(row: dict, key: str) -> str:
     return str((row or {}).get(key) or "").strip()
 
@@ -112,6 +120,10 @@ def check(
             voice_problem(_text(ln, "voice"), f"a line by {_text(ln, 'speaker') or 'someone'}")
             break
 
+    longer = [ln for ln in lines if (fit := _number(ln, "fit_seconds")) and (took := _number(ln, "duration_seconds")) and took > fit + 0.05]
+    if longer:  # a take longer than its Fit note asks for: the render does not shorten it yet (v242)
+        shown = ", ".join(f"{_text(ln, 'speaker') or 'a line'} {_number(ln, 'duration_seconds'):g} s, fit {_number(ln, 'fit_seconds'):g} s" for ln in longer[:3]) + ("…" if len(longer) > 3 else "")
+        look("Voices", f"{len(longer)} line{'s' if len(longer) != 1 else ''} take longer than their Fit note asks for ({shown}): the render does not speed up or pad a take to it yet")
     # Beats: the cast of each picture (a beat that shows a plain card has no picture: nobody is in it and nothing is described)
     pictures = [b for b in beats if not cards.is_plain(b) and not video_notes.is_captured(b)]
     nobody = sorted((_text(b, "number") for b in pictures if not _slugs(b.get("cast"))), key=numbering.order_key)

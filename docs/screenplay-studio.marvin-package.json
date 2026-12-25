@@ -3,7 +3,7 @@
   "slug": "screenplay-studio",
   "name": "Screenplay Studio",
   "description": "Narrated, illustrated stories made from a screenplay: the world, its actors and the characters they play, scenes, beats, spoken lines, sounds and the worker queue, with the workflows that make the stills, voice and sound takes and the audio cut.",
-  "version": "241",
+  "version": "242",
   "blueprints": [
     {
       "kind": "entry_type",
@@ -203,6 +203,14 @@
               "type": "json",
               "group": "Timing",
               "helpText": "A picture that comes in at a word of a line of the beat before (a `[[Pic: \u2026]]` note among the words): {\"line\": \"<speech line slug>\", \"word\": 5}. It dissolves in over that beat's picture (the transition set here or on the story, else 0.6 s) and adds no time of its own; a Least length keeps it up that long from the word. Empty: an ordinary beat."
+            },
+            {
+              "key": "planned_start",
+              "label": "Planned start (seconds into the film)",
+              "type": "number",
+              "min": 0,
+              "group": "Timing",
+              "helpText": "Where the outline puts the start of this beat, in seconds ([[At: 1:30 | Cold open]] under a scene heading in the Fountain is 90). The film does not change: the readiness check and the capture list say how far the beat falls from it once the lines are recorded. Empty: no plan."
             },
             {
               "key": "camera",
@@ -2514,6 +2522,15 @@
               "max": 10,
               "group": "Sound",
               "helpText": "Start this line later (e.g. 0.3) or earlier (e.g. -0.4) than where it would start. Earlier than the end of the line before makes the two voices overlap: an interruption. The lines after it follow it. Only the voice moves: the picture stays where it was, so the picture before is not cut short. Empty: where it falls."
+            },
+            {
+              "key": "fit_seconds",
+              "label": "Fit to (seconds)",
+              "type": "number",
+              "min": 0.5,
+              "max": 120,
+              "group": "Sound",
+              "helpText": "A [[Fit: 5s]] note right after this line in the Fountain says the line should take exactly this long. It is kept with the line and written back; the render does not speed up or pad the take to it yet, and the readiness check says when a take is longer. Empty: no fit."
             },
             {
               "key": "extension",
@@ -12519,6 +12536,55 @@
             "type": "textarea",
             "helpText": "Where the camera looks in this picture. A Pic note on its own line above the picture in the Fountain fills it on import ([[Pic: Close on the coin in her fist.]]), on a new beat or one where it is empty; or write the shot words yourself (ON WILL AND SANDRA, UNDER THE TABLE, VARIOUS SHOTS). The still reads it; a person or Claude can edit it.",
             "group": "The shot"
+          }
+        ]
+      }
+    },
+    {
+      "required": false,
+      "category": "General",
+      "source": "core",
+      "requires": [],
+      "parameters": [],
+      "kind": "entry_fields",
+      "slug": "line-fit-field",
+      "name": "Fit to (on lines)",
+      "description": "Adds Fit to to lines: the seconds a Fit note after the line asks for. For a workspace whose Speech Line type came with an earlier version; fields a line already has are left alone.",
+      "payload": {
+        "entry_type": "speech-line",
+        "fields": [
+          {
+            "key": "fit_seconds",
+            "label": "Fit to (seconds)",
+            "type": "number",
+            "min": 0.5,
+            "max": 120,
+            "group": "Sound",
+            "helpText": "A [[Fit: 5s]] note right after this line in the Fountain says the line should take exactly this long. It is kept with the line and written back; the render does not speed up or pad the take to it yet, and the readiness check says when a take is longer. Empty: no fit."
+          }
+        ]
+      }
+    },
+    {
+      "required": false,
+      "category": "General",
+      "source": "core",
+      "requires": [],
+      "parameters": [],
+      "kind": "entry_fields",
+      "slug": "beat-planned-start-field",
+      "name": "Planned start (on beats)",
+      "description": "Adds Planned start to beats: the time an At note in the Fountain gives the beat under a scene heading. For a workspace whose Beat type came with an earlier version; fields a beat already has are left alone.",
+      "payload": {
+        "entry_type": "beat",
+        "fields": [
+          {
+            "key": "planned_start",
+            "label": "Planned start (seconds into the film)",
+            "type": "number",
+            "min": 0,
+            "group": "Timing",
+            "helpText": "Where the outline puts the start of this beat, in seconds ([[At: 1:30 | Cold open]] under a scene heading in the Fountain is 90). The film does not change: the readiness check and the capture list say how far the beat falls from it once the lines are recorded. Empty: no plan."
           }
         ]
       }

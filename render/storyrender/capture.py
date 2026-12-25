@@ -85,7 +85,7 @@ def _cell(text: object) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
-def markdown(found: list[dict], title: str) -> str:
+def markdown(found: list[dict], title: str, planned: "list[str] | None" = None) -> str:
     """The list as Markdown: a line of counts, then a table with a row for each file."""
     if not found:
         return f"# Capture list: {title}\n\nNothing to capture: no beat names a screenshot or a clip."
@@ -106,6 +106,8 @@ def markdown(found: list[dict], title: str) -> str:
         out.append(
             f"| {', '.join(r['beats'])} | {saved} | {'screenshot' if r['kind'] == 'screen' else 'clip'} | {seconds_text(r['at'])} | {seconds} | {_cell(r['transition'])} | {_cell(' / '.join(r['words']))} | {'have it' if r['have'] else 'needed'} |"
         )
+    if planned:  # where the beats fall against the outline's At notes (the film is not changed by them)
+        out += ["", "Planned starts (from the At notes), against where each beat falls on the film:", *[f"- {line}" for line in planned]]
     return "\n".join(out)
 
 
@@ -132,3 +134,18 @@ def find_asset(creds: tuple[str, str], story: str, kind: str, name: str) -> tupl
         if hits:
             return "found", str(hits[0]["id"])
     return "none", None
+
+
+def planned_report(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> list[str]:
+    """For each beat with a planned start (an At note), where it falls on the film against where it was planned: `beat 03 is planned at 0:10 and
+    falls at 0:11: 1 s late`. Only beats whose place is known (the lines before them are recorded); nothing is changed by it."""
+    where = positions(beats, lines_by_beat, story)
+    out: list[str] = []
+    for beat in sorted(beats, key=lambda b: numbering.order_key(b.get("number"))):
+        planned, number = beat.get("planned_start"), str(beat.get("number"))
+        if planned in (None, "") or number not in where:
+            continue
+        gap = round(where[number] - float(planned))
+        verdict = "on time" if gap == 0 else f"{abs(gap)} s {'late' if gap > 0 else 'early'}"
+        out.append(f"beat {number} is planned at {video_notes.clock(float(planned))} and falls at {video_notes.clock(where[number])}: {verdict}")
+    return out

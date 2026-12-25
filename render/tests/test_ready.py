@@ -72,6 +72,14 @@ def test_a_captured_beat_needs_no_cast_and_is_said_to_wait_for_its_file():
     assert not [f for f in run(beats=[*GOOD["beats"], {**shot, "still": "asset-1"}]) if "wait for a screenshot" in f[2]]  # it is there
 
 
+def test_a_take_longer_than_its_fit_is_a_look_and_one_that_fits_is_not():
+    long = {"speaker": "valerie", "voice": "v1", "fit_seconds": 5, "duration_seconds": 6.5}
+    found = run(lines=[long, {**long, "fit_seconds": 8}, {"speaker": "narrator", "voice": "v1"}])
+    said = [f for f in found if "Fit note" in f[2]]
+    assert len(said) == 1 and said[0][0] == "look" and "1 line take longer" in said[0][2] and "6.5 s, fit 5 s" in said[0][2]
+    assert not [f for f in run(lines=[{**long, "duration_seconds": 5.02}]) if "Fit note" in f[2]]  # within a hair
+
+
 def test_expression_and_focus_are_said_to_be_missing_only_as_a_look():
     found = run(beats=[{"number": "1001", "cast": "s-val"}, {"number": "1002", "cast": "s-val", "expression": "x", "focus": "y"}])
     texts = [t for lvl, _, t in found if lvl == "look"]

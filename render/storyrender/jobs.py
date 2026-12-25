@@ -1261,6 +1261,10 @@ def check_ready(job: dict, ctx: Context) -> dict:
         row(story_row), worlds=set(everywhere("world")), characters=characters, actors=everywhere("actor"), voices=everywhere("voice"),
         beats=beats, lines=lines, scenes=scenes, sounds=sounds, plan=_plan_of(job.get("args") or {}),
     )
+    held: dict[str, list[dict]] = {}
+    for ln in speech_lines.of_story(_all(ctx.creds, {"entry_type": "speech-line", "data": {"story": story}}), story):
+        held.setdefault(str((ln.get("dataJson") or {}).get("beat")), []).append(ln)
+    found += [("look", "Timing", said) for said in capture.planned_report(beats, held, story_row.get("dataJson") or {}) if not said.endswith("on time")]  # a beat that falls away from its At note (v242)
     counts = {"Characters": len(characters), "beats": len(beats), "lines": len(lines), "scenes": len(scenes), "sounds": len(sounds)}
     when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     text, fixes, looks = ready.report(found, counts, when)
@@ -1312,7 +1316,7 @@ def capture_list(job: dict, ctx: Context) -> dict:
                         linked += 1
                 log.append(f"beat {', '.join(found['beats'])}: {name} is the library file {asset}")
     found = capture.rows(beats, held, story_row.get("dataJson") or {})
-    text = capture.markdown(found, str(story_row.get("title") or story))
+    text = capture.markdown(found, str(story_row.get("title") or story), capture.planned_report(beats, held, story_row.get("dataJson") or {}))
     _save_story(ctx, story_row, {"capture_list": text})
     needed = sum(1 for r in found if not r["have"])
     return {"result": {"story": story, "needed": needed, "have": len(found) - needed, "linked": linked, "ambiguous": ambiguous}, "log": "\n".join([text, *log])}
@@ -1598,7 +1602,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     dry = _yes(args.get("dry_run")) or bool(revision_slug)
     fill: list[tuple[dict, dict]] = []  # chapters that already exist but hold none of the Fountain text or summary yet, with what they should hold
     fountain.attach_source(plan, fplan, story)  # every beat and line made holds its own piece of the text, and the transition written before it
-    video_notes.attach(plan, fplan)  # and the screenshot or clip its Screen or Clip note names (v241)
+    video_notes.attach(plan, fplan, story_data)  # and the screenshot or clip its Screen or Clip note names (v241), its Pause, At and Fit notes (v242)
     chapter_summaries = {c.number: c.summary for c in fplan.chapters if c.summary}
     slices = None if fplan.single else fountain.chapter_texts(screenplay, fplan)
     if slices is None and not fplan.single:
@@ -1648,6 +1652,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
                 add["direction"] = beat["direction"]  # a Pic note's words reach a beat with no Shot direction; one a person wrote is theirs
             add.update(fountain.notes_to_fill(data, beat.get("fountain") or ""))  # so do its Info card and Changes notes, the same way
             add.update(video_notes.to_fill({**data, **add}, beat.get("fountain") or ""))  # and its Screen or Clip note (v241)
+            add.update(video_notes.timing_to_fill({**data, **add}, beat, story_data))  # and its At and Pause notes (v242)
             add.update(_cast_for(story, beat, characters, people, data))
         if rec and add:
             link.append((rec, add))
@@ -1661,6 +1666,8 @@ def _import_beats(job: dict, ctx: Context) -> dict:
                 line_add["character"] = _character_slug(story, ln["speaker"], people)  # a line made before lines named their Character gets it
             if line_rec and ln.get("nudge") and (line_rec.get("dataJson") or {}).get("nudge") in (None, ""):
                 line_add["nudge"] = ln["nudge"]  # a `[[Nudge: …]]` note reaches a line with none; one a person set is theirs
+            if line_rec:
+                line_add.update(video_notes.line_to_fill(line_rec.get("dataJson") or {}, beat, i - 1))  # its Pause (with its Nudge) and Fit notes (v242)
             if line_add:
                 link.append((line_rec, line_add))  # one change per record: a PATCH replaces dataJson, so two would undo each other
     rows_by_number = {str(number): beat for _chapter, number, beat in fplan.rows()}
