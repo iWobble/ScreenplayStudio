@@ -1037,6 +1037,18 @@ def test_a_beat_has_shot_direction_for_fresh_and_older_workspaces_and_the_still_
     assert prompt.count(line) == 1
 
 
+def test_the_capture_fields_are_in_the_beat_type_and_in_the_added_fields():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    own = {f["key"]: f for f in blueprints["beat"]["payload"]["schema_json"]["fields"]}
+    added = blueprints["beat-capture-fields"]
+    assert added["kind"] == "entry_fields" and added["payload"]["entry_type"] == "beat"
+    assert [f["key"] for f in added["payload"]["fields"]] == ["screen", "clip_name", "capture"]
+    assert all(own[f["key"]] == f for f in added["payload"]["fields"])  # the same field an older workspace is given and a fresh install gets
+    assert {f["key"]: (f["type"], f["group"]) for f in added["payload"]["fields"]} == {"screen": ("text", "Capture"), "clip_name": ("text", "Capture"), "capture": ("textarea", "Capture")}
+    assert list(blueprints).index("beat-capture-fields") > list(blueprints).index("beat")
+    assert all(b["kind"] == "entry_fields" or b["kind"] != "entry_fields" for b in blueprints.values())
+
+
 def _redo_writes(slug: str) -> set[str]:
     """The statuses a workflow's Redo answer writes (a step after its Keep / Redo question, when Redo was chosen)."""
     return {

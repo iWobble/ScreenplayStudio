@@ -6,7 +6,7 @@ made (or makes it plainly wrong), `look` is worth a glance. `report` writes them
 
 from collections import Counter, defaultdict
 
-from . import cards, numbering
+from . import cards, numbering, video_notes
 from .manifest import DEFAULT_TRANSITION_SECONDS, LEAD, TAIL
 from .marvin_pull import end_transition_of, timing_of, transition_of
 
@@ -113,10 +113,13 @@ def check(
             break
 
     # Beats: the cast of each picture (a beat that shows a plain card has no picture: nobody is in it and nothing is described)
-    pictures = [b for b in beats if not cards.is_plain(b)]
+    pictures = [b for b in beats if not cards.is_plain(b) and not video_notes.is_captured(b)]
     nobody = sorted((_text(b, "number") for b in pictures if not _slugs(b.get("cast"))), key=numbering.order_key)
     if nobody:
         look("Beats", f"{len(nobody)} beat{'s' if len(nobody) != 1 else ''} with nobody in the cast (the picture shows no one): {_names(nobody)}")
+    captured = sorted((_text(b, "number") for b in beats if (_text(b, "screen") and not _text(b, "still")) or (_text(b, "clip_name") and not _text(b, "clip"))), key=numbering.order_key)
+    if captured:  # a screenshot or clip someone captures: a draft shows a labelled card until it is there, a full render needs it
+        look("Beats", f"{len(captured)} beat{'s' if len(captured) != 1 else ''} wait for a screenshot or clip to be captured (the capture list names each): a draft shows a labelled card, a full render needs the file: {_names(captured)}")
     unknown = sorted({s for b in beats for s in _slugs(b.get("cast")) if s not in by_slug})
     if unknown:
         fix("Beats", f"the cast names {_names(unknown)}, who {'is' if len(unknown) == 1 else 'are'} not a Character of this story")

@@ -3,7 +3,7 @@
   "slug": "screenplay-studio",
   "name": "Screenplay Studio",
   "description": "Narrated, illustrated stories made from a screenplay: the world, its actors and the characters they play, scenes, beats, spoken lines, sounds and the worker queue, with the workflows that make the stills, voice and sound takes and the audio cut.",
-  "version": "240",
+  "version": "241",
   "blueprints": [
     {
       "kind": "entry_type",
@@ -923,6 +923,27 @@
               "readOnly": true,
               "helpText": "Filled in for you: a worker keeps it (the Media package's link, while Screenplay's link workflows are on). The Recording entry of the clip, where the file's facts are kept (its length, its picture's size, whether it has sound, its poster and what was said in it); the worker copies them into this beat's own fields. Nothing to edit; empty until the file is linked.",
               "group": "Clip"
+            },
+            {
+              "key": "screen",
+              "label": "Screen: save as",
+              "type": "text",
+              "group": "Capture",
+              "helpText": "The name of the screenshot this beat shows, with no extension (login-page). A Screen note under the Pic note in the Fountain fills it on import ([[Screen: login-page | 6s | cut | what to capture]]). A beat that has one is never sent to be drawn: someone captures the picture and uploads it into the Still. A draft shows a labelled card until it is there; a full render needs it."
+            },
+            {
+              "key": "clip_name",
+              "label": "Clip: save as",
+              "type": "text",
+              "group": "Capture",
+              "helpText": "The name of the moving clip this beat shows, with no extension (demo-run). A Clip note under the Pic note fills it on import ([[Clip: demo-run | start: 3s | end: 30s | fade | what it shows]]), with the trim in Clip: start at and stop at and the look set to full, its sound off. Like a screenshot, it is captured, not drawn."
+            },
+            {
+              "key": "capture",
+              "label": "What to capture",
+              "type": "textarea",
+              "group": "Capture",
+              "helpText": "What the screenshot or clip should show. It is the words of the Screen or Clip note, and it is printed on the labelled card a draft shows and in the capture list."
             },
             {
               "key": "fountain",
@@ -4296,11 +4317,23 @@
               "data": {
                 "status": "queued"
               },
-              "when": {
-                "field": "entry.data.shows",
-                "op": "neq",
-                "value": "Plain card"
-              }
+              "when": [
+                {
+                  "field": "entry.data.shows",
+                  "op": "neq",
+                  "value": "Plain card"
+                },
+                {
+                  "field": "entry.data.screen",
+                  "op": "shorter_than",
+                  "value": 1
+                },
+                {
+                  "field": "entry.data.clip_name",
+                  "op": "shorter_than",
+                  "value": 1
+                }
+              ]
             }
           ]
         }
@@ -7151,6 +7184,16 @@
               "field": "entry.data.shows",
               "op": "neq",
               "value": "Plain card"
+            },
+            {
+              "field": "entry.data.screen",
+              "op": "shorter_than",
+              "value": 1
+            },
+            {
+              "field": "entry.data.clip_name",
+              "op": "shorter_than",
+              "value": 1
             }
           ],
           "actions": [
@@ -7536,6 +7579,14 @@
                     "field": "shows",
                     "op": "neq",
                     "value": "Plain card"
+                  },
+                  {
+                    "field": "screen",
+                    "op": "missing"
+                  },
+                  {
+                    "field": "clip_name",
+                    "op": "missing"
                   }
                 ],
                 "sort": {
@@ -8247,6 +8298,16 @@
               "field": "entry.data.status",
               "op": "neq",
               "value": "queued"
+            },
+            {
+              "field": "entry.data.screen",
+              "op": "shorter_than",
+              "value": 1
+            },
+            {
+              "field": "entry.data.clip_name",
+              "op": "shorter_than",
+              "value": 1
             }
           ],
           "actions": [
@@ -11386,6 +11447,14 @@
                     "field": "shows",
                     "op": "neq",
                     "value": "Plain card"
+                  },
+                  {
+                    "field": "screen",
+                    "op": "missing"
+                  },
+                  {
+                    "field": "clip_name",
+                    "op": "missing"
                   }
                 ],
                 "sort": {
@@ -12398,6 +12467,43 @@
             "type": "textarea",
             "helpText": "Where the camera looks in this picture. A Pic note on its own line above the picture in the Fountain fills it on import ([[Pic: Close on the coin in her fist.]]), on a new beat or one where it is empty; or write the shot words yourself (ON WILL AND SANDRA, UNDER THE TABLE, VARIOUS SHOTS). The still reads it; a person or Claude can edit it.",
             "group": "The shot"
+          }
+        ]
+      }
+    },
+    {
+      "required": false,
+      "category": "General",
+      "source": "core",
+      "requires": [],
+      "parameters": [],
+      "kind": "entry_fields",
+      "slug": "beat-capture-fields",
+      "name": "Capture fields (on beats)",
+      "description": "Adds Screen, Clip and What to capture to beats: a beat whose picture is captured by a person (a screenshot or a screen recording) instead of drawn. For a workspace whose Beat type came with an earlier version; fields a beat already has are left alone.",
+      "payload": {
+        "entry_type": "beat",
+        "fields": [
+          {
+            "key": "screen",
+            "label": "Screen: save as",
+            "type": "text",
+            "group": "Capture",
+            "helpText": "The name of the screenshot this beat shows, with no extension (login-page). A Screen note under the Pic note in the Fountain fills it on import ([[Screen: login-page | 6s | cut | what to capture]]). A beat that has one is never sent to be drawn: someone captures the picture and uploads it into the Still. A draft shows a labelled card until it is there; a full render needs it."
+          },
+          {
+            "key": "clip_name",
+            "label": "Clip: save as",
+            "type": "text",
+            "group": "Capture",
+            "helpText": "The name of the moving clip this beat shows, with no extension (demo-run). A Clip note under the Pic note fills it on import ([[Clip: demo-run | start: 3s | end: 30s | fade | what it shows]]), with the trim in Clip: start at and stop at and the look set to full, its sound off. Like a screenshot, it is captured, not drawn."
+          },
+          {
+            "key": "capture",
+            "label": "What to capture",
+            "type": "textarea",
+            "group": "Capture",
+            "helpText": "What the screenshot or clip should show. It is the words of the Screen or Clip note, and it is printed on the labelled card a draft shows and in the capture list."
           }
         ]
       }

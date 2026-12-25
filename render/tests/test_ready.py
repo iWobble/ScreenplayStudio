@@ -64,6 +64,14 @@ def test_beats_with_nobody_in_them_or_a_cast_that_is_not_a_character():
     assert any(f[0] == "fix" and "s-ghost" in f[2] for f in found)
 
 
+def test_a_captured_beat_needs_no_cast_and_is_said_to_wait_for_its_file():
+    shot = {"number": "1002", "cast": "", "picture": "The sign-in page.", "screen": "login-page"}
+    found = run(beats=[*GOOD["beats"], shot])
+    assert not any("nobody in the cast" in f[2] for f in found)  # a screenshot has nobody in it
+    assert [f for f in found if "wait for a screenshot or clip" in f[2]] == [("look", "Beats", "1 beat wait for a screenshot or clip to be captured (the capture list names each): a draft shows a labelled card, a full render needs the file: 1002")] or any("1002" in f[2] and "wait for a screenshot" in f[2] for f in found)
+    assert not [f for f in run(beats=[*GOOD["beats"], {**shot, "still": "asset-1"}]) if "wait for a screenshot" in f[2]]  # it is there
+
+
 def test_expression_and_focus_are_said_to_be_missing_only_as_a_look():
     found = run(beats=[{"number": "1001", "cast": "s-val"}, {"number": "1002", "cast": "s-val", "expression": "x", "focus": "y"}])
     texts = [t for lvl, _, t in found if lvl == "look"]

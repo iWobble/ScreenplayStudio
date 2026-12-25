@@ -21,7 +21,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import cards, delivery
+from . import cards, delivery, video_notes
 from . import fountain as fountain_mod
 from . import lines as lines_of
 from . import numbering
@@ -194,13 +194,14 @@ ambience): one the text holds of these is written again from the records, never 
 _CHARACTER_NOTE = re.compile(r"[A-Z0-9][A-Z0-9 '\u2019.\-]* is \S")  # `[[NARRATOR is Narrator. Role: …]]`, written for each character
 
 
-def _carried(text: str) -> dict[str, list[str]]:
+def _carried(text: str, drop: str = "") -> dict[str, list[str]]:
     """The writer's own notes a beat's (or the front matter's) text holds that the complete script does not write itself (`[[Sentence: …]]`,
     `[[Silent on purpose: …]]`, a comment), each alone on its line outside a speech, as written and in order, by where they stand: `before` its
     Pic note (or its picture), `after_pic` right under its Pic note, and `end` after its picture and lines. A scene heading, transition, section or
     page break is the export's own and moves nothing."""
     out: dict[str, list[str]] = {"before": [], "after_pic": [], "end": []}
     lines = str(text or "").replace("\r\n", "\n").split("\n")
+    dropped = not drop  # `drop`: the first line that is this note is left out (the beat's Screen or Clip note, written again from its fields)
     has_pic = any(fountain_mod._PIC.fullmatch(ln) for ln in lines)
     where, in_speech, start = "before", False, True
     for ln in lines:
@@ -215,7 +216,9 @@ def _carried(text: str) -> dict[str, list[str]]:
             where = "after_pic"
         elif (note := fountain_mod._NOTE_LINE.fullmatch(ln)) and not in_speech:
             words = note["text"].strip()
-            if not (_EXPORTED_NOTE.match(words) or _CHARACTER_NOTE.match(words)):
+            if not dropped and s == drop:
+                dropped = True
+            elif not (_EXPORTED_NOTE.match(words) or _CHARACTER_NOTE.match(words)):
                 out[where].append(s)
         elif not (fountain_mod._is_scene(s) or fountain_mod._is_transition(s) or s.startswith(("#", "=", "==="))):
             if where == "after_pic" or not has_pic:
@@ -364,6 +367,8 @@ def _transition_line(d: dict, first: bool) -> str:
     """The transition line written before a beat: the writer's own, as it was, while the beat still plays as it says; the plain line for the beat's
     kind once a person has changed it (or set one where the script had none). Words Fountain would not take for a transition are forced with `>`."""
     text, kind = _clean(d.get("transition_text")), _clean(d.get("transition")).lower()
+    if not text and video_notes.is_captured(d):
+        return ""  # a screenshot or clip says its own transition in its note (`[[Screen: name | 6s | fade]]`)
     if kind in _PLAIN_TRANSITION and fountain_mod.transition_kind(text) != kind:
         return "FADE IN:" if first and kind == "fade" else _PLAIN_TRANSITION[kind]
     return text if not text or fountain_mod._is_transition(text) else f"> {text}"
@@ -438,7 +443,8 @@ def fountain_complete(records: dict) -> str:
         transition = _transition_line(d, first)
         words = _card_words(d)
         shot = _clean(d.get("direction")).replace("]]", "]")
-        kept = _carried(d.get("fountain"))  # the writer's own notes in the beat's text, put back where they stood (v204)
+        screen_note, replaced = video_notes.write(d, d.get("fountain"))  # a screenshot or clip: its note as written while the fields agree, else from the fields (v241)
+        kept = _carried(d.get("fountain"), replaced)  # the writer's own notes in the beat's text, put back where they stood (v204)
         if not first:
             if not new_chapter and not (shot and not words):
                 out += ["===", ""]  # each beat is its own picture (a chapter heading starts one itself, and so does a Pic note, as the import reads it)
@@ -482,6 +488,8 @@ def fountain_complete(records: dict) -> str:
             picture = "!" + picture  # forced action: a picture that begins like a heading, a cue or a transition is still only a picture
         if kept["before"]:
             out += ["\n".join(kept["before"]), ""]
+        if screen_note:
+            kept["after_pic"].insert(0, screen_note)  # right under the Pic note, where the writer put it
         if shot and not words:  # the Shot direction, as the note that gives it when the Fountain is read again (it starts no second picture)
             out += ["\n".join([f"[[Pic: {shot}]]", *kept["after_pic"]]), ""]
         elif kept["after_pic"]:

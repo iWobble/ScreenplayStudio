@@ -15,7 +15,7 @@ from pathlib import Path
 from marvin_worker import marvin_api
 from marvin_worker.jobs import Context, JobError, job_kind
 
-from . import audio_convert, audio_measure, beat_import, build, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, voices, waveform
+from . import audio_convert, audio_measure, beat_import, build, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
 from .looks import trash_old_looks
 
 
@@ -1187,7 +1187,7 @@ def write_beat_details(job: dict, ctx: Context) -> dict:
         raise JobError("limit is a whole number of beats, like 20") from None
     rec = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title"), "_row": e}  # noqa: E731
     beats = sorted((rec(e) for e in _all(ctx.creds, {"entry_type": "beat", "data": {"story": story}})), key=lambda b: numbering.order_key(b.get("number")))
-    waiting = [b for b in beats if str(b.get("picture") or "").strip() and not cards.is_plain(b) and not (str(b.get("expression") or "").strip() and str(b.get("focus") or "").strip())]  # a plain card has no picture to describe
+    waiting = [b for b in beats if str(b.get("picture") or "").strip() and not cards.is_plain(b) and not video_notes.is_captured(b) and not (str(b.get("expression") or "").strip() and str(b.get("focus") or "").strip())]  # a plain card has no picture to describe
     if not waiting:
         return {"result": {"story": story, "written": 0}, "log": "Every beat that says what happens already has its expression and focus. Nothing to write."}
     todo = waiting[:limit]
@@ -1549,6 +1549,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     dry = _yes(args.get("dry_run")) or bool(revision_slug)
     fill: list[tuple[dict, dict]] = []  # chapters that already exist but hold none of the Fountain text or summary yet, with what they should hold
     fountain.attach_source(plan, fplan, story)  # every beat and line made holds its own piece of the text, and the transition written before it
+    video_notes.attach(plan, fplan)  # and the screenshot or clip its Screen or Clip note names (v241)
     chapter_summaries = {c.number: c.summary for c in fplan.chapters if c.summary}
     slices = None if fplan.single else fountain.chapter_texts(screenplay, fplan)
     if slices is None and not fplan.single:
@@ -1597,6 +1598,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
             if beat.get("direction") and not str(data.get("direction") or "").strip():
                 add["direction"] = beat["direction"]  # a Pic note's words reach a beat with no Shot direction; one a person wrote is theirs
             add.update(fountain.notes_to_fill(data, beat.get("fountain") or ""))  # so do its Info card and Changes notes, the same way
+            add.update(video_notes.to_fill({**data, **add}, beat.get("fountain") or ""))  # and its Screen or Clip note (v241)
             add.update(_cast_for(story, beat, characters, people, data))
         if rec and add:
             link.append((rec, add))

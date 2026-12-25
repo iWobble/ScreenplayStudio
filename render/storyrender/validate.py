@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from . import fountain as F
+from . import video_notes
 
 # findings the import has always shown as warnings and still does not stop for (see `blocking`)
 SOFT = {"capitals-alone", "capitals-above-text", "heading-without-kind"}
@@ -273,6 +274,7 @@ def check(text: str) -> list[Finding]:
     out += _invisible(lines)
     plain = F._readable(plain)  # the rest reads the text as it looks, as the import does
     out += _notes(plain)
+    out += [Finding(row, "look", code, problem, fix) for row, code, problem, fix in video_notes.findings(plain)]  # a Screen or Clip that reads nothing, twice, after a speech (v241)
     out += _title(plain)
     stripped = F._NOTE.sub(F._blank_out, F._cues_marked(F._BONEYARD.sub(F._blank_out, F._nudge_marked(plain))))
     found, speakers, lower = _blocks(stripped)
