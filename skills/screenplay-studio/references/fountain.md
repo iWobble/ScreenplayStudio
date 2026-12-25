@@ -149,6 +149,7 @@ Three ships left the old sun behind.
 
 - Name each sound yourself: `[[Sound: timber grinding against rock at 0.4s.]]` (seconds into the picture; leave `at` off for the start). Describe the **sound**, not the story: "a single sharp splash", not "Chet falls in". When a picture has `[[Sound:]]` notes, only those are made.
 - Without a note, the import reads `the sound of X`, `a X sound` and a loud capitalised word, and keeps the sentence as the prompt.
+- A Sound note may carry options after the words, separated by `|`: `[[Sound: keyboard fumble | wait | +1.5s | vol 2]]`. The words before the first `|` are the prompt; `+1.5s` is how long after the beat starts (like `at 1.5s`) and `vol 2` is the volume. Other options (`wait`, `even`, `hold 4.5s`, `trim 5s`) are for a video pipeline and are kept with the beat's text.
 - Lyrics start with `~`; they become one music Sound.
 - Rain, thunder, wind and waves in a place's action make its **ambience** bed. Describe the weather once per place.
 - The score is a placeholder made for every story: delete it if there is none.
@@ -156,6 +157,10 @@ Three ships left the old sun behind.
 ## 8. Notes
 
 `[[ anything ]]` is removed before pictures, narration and subtitles, so it is safe for comments. Only `Hold:`, `Sound:`, `Pic:`, `Camera:` (among a speech's words), `Info card:`, `Changes:` and `Nudge:` notes are acted on (a Pic note starts a picture; the last two fill the beat's info card and changes: see section 6). A note must have no blank line inside. Do not put story in a note.
+
+### Which voice speaks
+
+Voices are Voice records (ElevenLabs or local). A Character's voice is set in the Characters step; the import also gives a **new** Character the one Voice whose slug or speaker handle matches its name (`HAL (V.O.)` takes the voice `hal`; two voices with the same name are not guessed). A line can name its own voice in a note under it: `[[Voice: caprice.]]` (the complete script writes this, and the import reads it back into the line's `voice`). Whether a voice is spoken by ElevenLabs or by a local worker follows the voice's provider, never the script. Notes this importer does not read (`Guest`, `Start`, `Fade`, `Intro`, `Rise`, `Energy`, `Mood`, `Move`, `Enter`, `Exit`, `Terminal`, `Screen`, `Clear`, `Slide`, `Keys`, `Clip`, `Names`) are kept as part of the beat's own text and are not errors.
 
 ### What the *complete* script carries back (v204)
 

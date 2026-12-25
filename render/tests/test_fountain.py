@@ -1543,3 +1543,13 @@ def test_the_import_gives_a_beat_the_time_of_day_its_heading_had_and_none_when_i
     fountain.attach_source(imp, plan, "s")
     times = [d.get("time_of_day") for _s, _t, d in imp["beats"]]
     assert times == ["Night", "Night", "Continuous", None]  # every beat of a heading has its time; a heading with none sets none
+
+
+def test_a_new_character_takes_the_one_voice_that_carries_its_name(casting):
+    fake, ctx = casting(CAST_TEXT)
+    fake.voices.append({"id": "v1", "slug": "valerie", "title": "Valerie", "dataJson": {"speaker": "valerie", "provider": "local"}})
+    fake.voices += [{"id": "v2", "slug": "chet-a", "dataJson": {"speaker": "chet"}}, {"id": "v3", "slug": "chet-b", "dataJson": {"speaker": "chet"}}]
+    run(ctx)
+    cast = {m["dataJson"]["speaker"]: m["dataJson"] for m in fake.made if m["entryTypeId"] == "T-cast"}
+    assert cast["valerie"]["voice"] == "valerie"
+    assert "voice" not in cast["chet"]  # two voices answer to chet: not guessed

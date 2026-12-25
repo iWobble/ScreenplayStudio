@@ -3,7 +3,7 @@
   "slug": "screenplay-studio",
   "name": "Screenplay Studio",
   "description": "Narrated, illustrated stories made from a screenplay: the world, its actors and the characters they play, scenes, beats, spoken lines, sounds and the worker queue, with the workflows that make the stills, voice and sound takes and the audio cut.",
-  "version": "239",
+  "version": "240",
   "blueprints": [
     {
       "kind": "entry_type",
@@ -4584,6 +4584,11 @@
             {
               "field": "entry.data.spoken",
               "op": "exists"
+            },
+            {
+              "field": "entry.data.engine",
+              "op": "neq",
+              "value": "local"
             }
           ],
           "actions": [
@@ -4795,6 +4800,11 @@
             {
               "field": "entry.data.spoken",
               "op": "exists"
+            },
+            {
+              "field": "entry.data.engine",
+              "op": "neq",
+              "value": "local"
             }
           ],
           "actions": [
@@ -6133,7 +6143,7 @@
       "kind": "workflow",
       "slug": "screenplay-take-line",
       "name": "Screenplay: take a speech line",
-      "description": "",
+      "description": " A voice that is made locally (its provider is local) is not an \"own take\": its take is generated with its engine set to local, which the local voice package speaks.",
       "required": false,
       "category": "General",
       "source": "core",
@@ -6172,7 +6182,8 @@
                 "entries": "${entry.data.voice}"
               },
               "fields": [
-                "data.elevenlabs_voice_id"
+                "data.elevenlabs_voice_id",
+                "data.provider"
               ]
             },
             {
@@ -6213,6 +6224,11 @@
                             "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                             "op": "exists",
                             "value": false
+                          },
+                          {
+                            "field": "steps.voice.output.rows.0.data.provider",
+                            "op": "neq",
+                            "value": "local"
                           }
                         ]
                       }
@@ -6255,6 +6271,11 @@
                             "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                             "op": "exists",
                             "value": false
+                          },
+                          {
+                            "field": "steps.voice.output.rows.0.data.provider",
+                            "op": "neq",
+                            "value": "local"
                           }
                         ]
                       }
@@ -6286,7 +6307,8 @@
                 "stability": "${entry.data.stability}",
                 "similarity_boost": "${entry.data.similarity_boost}",
                 "style": "${entry.data.style}",
-                "speed": "${entry.data.speed}"
+                "speed": "${entry.data.speed}",
+                "engine": "${steps.voice.output.rows.0.data.provider|default:\"elevenlabs\"}"
               },
               "when": {
                 "not": {
@@ -6309,6 +6331,11 @@
                           "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                           "op": "exists",
                           "value": false
+                        },
+                        {
+                          "field": "steps.voice.output.rows.0.data.provider",
+                          "op": "neq",
+                          "value": "local"
                         }
                       ]
                     }
@@ -6345,6 +6372,11 @@
                           "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                           "op": "exists",
                           "value": false
+                        },
+                        {
+                          "field": "steps.voice.output.rows.0.data.provider",
+                          "op": "neq",
+                          "value": "local"
                         }
                       ]
                     }
@@ -6360,7 +6392,7 @@
       "kind": "workflow",
       "slug": "screenplay-take-line-tagged",
       "name": "Screenplay: take a line with delivery tags",
-      "description": "",
+      "description": " A voice that is made locally (its provider is local) is not an \"own take\": its take is generated with its engine set to local, which the local voice package speaks.",
       "required": false,
       "category": "General",
       "source": "core",
@@ -6399,7 +6431,8 @@
                 "entries": "${entry.data.voice}"
               },
               "fields": [
-                "data.elevenlabs_voice_id"
+                "data.elevenlabs_voice_id",
+                "data.provider"
               ]
             },
             {
@@ -6440,6 +6473,11 @@
                             "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                             "op": "exists",
                             "value": false
+                          },
+                          {
+                            "field": "steps.voice.output.rows.0.data.provider",
+                            "op": "neq",
+                            "value": "local"
                           }
                         ]
                       }
@@ -6482,6 +6520,11 @@
                             "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                             "op": "exists",
                             "value": false
+                          },
+                          {
+                            "field": "steps.voice.output.rows.0.data.provider",
+                            "op": "neq",
+                            "value": "local"
                           }
                         ]
                       }
@@ -6513,7 +6556,8 @@
                 "stability": "${entry.data.stability}",
                 "similarity_boost": "${entry.data.similarity_boost}",
                 "style": "${entry.data.style}",
-                "speed": "${entry.data.speed}"
+                "speed": "${entry.data.speed}",
+                "engine": "${steps.voice.output.rows.0.data.provider|default:\"elevenlabs\"}"
               },
               "when": {
                 "not": {
@@ -6536,6 +6580,11 @@
                           "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                           "op": "exists",
                           "value": false
+                        },
+                        {
+                          "field": "steps.voice.output.rows.0.data.provider",
+                          "op": "neq",
+                          "value": "local"
                         }
                       ]
                     }
@@ -6572,6 +6621,11 @@
                           "field": "steps.voice.output.rows.0.data.elevenlabs_voice_id",
                           "op": "exists",
                           "value": false
+                        },
+                        {
+                          "field": "steps.voice.output.rows.0.data.provider",
+                          "op": "neq",
+                          "value": "local"
                         }
                       ]
                     }

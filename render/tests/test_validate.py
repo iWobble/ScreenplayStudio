@@ -172,3 +172,29 @@ def test_capitals_the_import_reads_as_speakers_are_all_counted_and_listed_and_no
 def test_a_clean_report_says_the_import_goes_ahead():
     clean = "Title: T\nSetting: A house.\nPremise: A story.\n\nINT. ROOM - DAY\n\nMARA\nHello.\n"
     assert validate.report(validate.check(clean), clean)[0].splitlines()[0] == "The import will go ahead: nothing to fix."
+
+
+def test_a_sound_note_with_options_is_one_sound_whose_words_come_before_the_first_bar():
+    from storyrender import fountain
+
+    beat = {"picture": "", "fountain": "[[Sound: keyboard-fumble | wait | even | +1.5s | vol 2]]"}
+    (cue,) = fountain.sound_cues(beat)
+    assert cue["prompt"] == "keyboard-fumble" and cue["at"] == 1.5 and cue["volume"] == 2.0
+
+
+def test_the_validator_reads_only_the_words_of_a_sound_note_for_an_at_time():
+    from storyrender import fountain
+
+    text = "INT. ROOM - DAY\n\n[[Pic: A desk.]]\n\nNARRATOR (V.O.)\nHello.\n\n[[Sound: a soft chime | wait | at the end]]\n"
+    problems = [f for f in validate.check(text) if f.code == "sound-at"]
+    assert problems == []  # `at the end` sits after a `|`: an option, not the words' own `at`
+    assert fountain  # the module imports
+
+
+def test_a_lines_own_voice_note_names_its_voice():
+    from storyrender import fountain
+
+    assert fountain.voice_of_line("[[Voice: caprice.]]") == "caprice"
+    assert fountain.voice_of_line("[[Delivery: quietly. Voice: caprice. Note: take two]]") == "caprice"
+    assert fountain.voice_of_line("[[Delivery: no voice here]]") == ""
+    assert fountain.voice_of_line("") == ""
