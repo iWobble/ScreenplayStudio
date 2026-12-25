@@ -16,8 +16,8 @@ A line's `nudge` moves it later (+) or earlier (-) than where it would start, so
 plays in full without lengthening its shot: it sounds on over the shots after it, and only the last shot waits for it, so the film never cuts it off.
 
 A shot with `cut_in` (v245) is a picture laid OVER the film for its own seconds instead of taking a turn of its own: it lasts only as long as its
-words and sounds, the picture before it runs on underneath and shows again when the cut-in goes, and the film waits for one still up at its end. The
-rules must match the Marvin Timeline's (`spine.cut_in`: frontend/src/lib/timelineCutIn.ts), which draws the film from the same numbers.
+words and sounds, the picture before it runs on underneath and shows again when the cut-in goes, and the film waits for one still up at its end and ends
+on it (no fade out onto the picture before it; the story's end fade takes it down as it does any last shot). The rules must match the Marvin Timeline's (`spine.cut_in`: frontend/src/lib/timelineCutIn.ts), which draws the film from the same numbers.
 """
 
 import json
@@ -43,6 +43,7 @@ CUT_IN_JOIN = 0.6  # a cut-in that comes in within this long after another has g
 CUT_IN_FADE = 0.4  # seconds a cut-in cross-fades each way when it asks for a fade and no length
 MAX_CUT_IN_FADE = 600.0  # (a cross-fade is held to half the time the picture is up anyway)
 CUT_IN_HOLD = 4.0  # seconds a cut-in with no seconds, no clip and no sound of its own is up (the default a silent picture holds)
+CUT_IN_AT_END = 1e-3  # a cut-in that goes this near the film's end (or later) is still up when it ends: it stays to the last frame, with no fade out
 INTRO_ID = "intro"  # the id of the title card's shot (cards.shots): nothing is laid over a card, so the beat after it is an ordinary one
 
 
@@ -315,7 +316,8 @@ class PlannedShot:
 @dataclass
 class CutInWindow:
     """Where a cut-in's picture is laid over the film: up from `start` to `end`, its alpha rising over `fade_in` seconds and falling over `fade_out`
-    (a cross-fade; 0 for a cut). One that hands over to the next stays until that one is fully in and has no fade out."""
+    (a cross-fade; 0 for a cut). One that hands over to the next stays until that one is fully in and has no fade out, and one that is still up when the
+    film ends stays to its last frame (a film ends on its last screen, not on the picture before it showing through)."""
 
     planned: PlannedShot
     start: float
@@ -795,7 +797,8 @@ def plan(manifest: Manifest) -> Timeline:
 def _cut_in_windows(shots: list[PlannedShot], sound_ends: dict[int, float | None], total: float) -> list[CutInWindow]:
     """Where each cut-in is up, once the pictures are cut: from where its picture comes in (a picture lead or a word moves that), for its own seconds,
     or as long as its clip, or until its own sound ends, or CUT_IN_HOLD. A cross-fade is never more than half that time. A cut-in followed by another
-    that comes in within CUT_IN_JOIN seconds of its going hands over: it stays until the next is fully in and has no fade out. In the order they come in."""
+    that comes in within CUT_IN_JOIN seconds of its going hands over: it stays until the next is fully in and has no fade out. One that is still up when the
+    film ends (`total`) has no fade out either: it would dissolve into the picture before it in the film's last half second. In the order they come in."""
     starts = _picture_starts(shots, total)
     asked = []
     for k, planned in enumerate(shots):
@@ -815,7 +818,8 @@ def _cut_in_windows(shots: list[PlannedShot], sound_ends: dict[int, float | None
         following = asked[n + 1] if n + 1 < len(asked) else None
         joined = following is not None and following[0] <= start + seconds + CUT_IN_JOIN
         end = following[0] + following[3] if joined else start + seconds
-        windows.append(CutInWindow(shots[k], start, end, fade, 0.0 if joined else fade))
+        last = end >= total - CUT_IN_AT_END  # (the film waits for one that outlasts it, so this is the one that ends the film)
+        windows.append(CutInWindow(shots[k], start, end, fade, 0.0 if joined or last else fade))
     return windows
 
 

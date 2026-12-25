@@ -6,6 +6,7 @@ cue and look falls, the mix cues and the emphasised words) must be the same to t
 the one after the title card, the first of a chapter) is laid out as a story with none. Also: a cut-in on any other shot never moves a line."""
 
 import random
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -208,3 +209,70 @@ def test_a_cut_in_never_moves_a_line_or_a_sound_it_only_takes_its_hold_away():
         assert [(p.audio_start, p.audio_duration, p.sfx_at) for p in a.shots] == [(p.audio_start, p.audio_duration, p.sfx_at) for p in b.shots], f"story {n}"
         assert sum(p.duration for p in a.pictures) == a.duration and all(p.duration == 0 for p in a.shots if p.cut_in)
     assert seen > 2000
+
+
+# ---- the fade out of a cut-in at the end of the film (after v245) ----------------------------------------------------------------------------
+
+
+def v245_cut_in_windows(shots: list[manifest.PlannedShot], sound_ends: dict[int, float | None], total: float) -> list[manifest.CutInWindow]:
+    """`_cut_in_windows` as v245 shipped it (copied whole): every cut-in that is not handed over fades out at its end, the last one of the film too."""
+    starts = manifest._picture_starts(shots, total)
+    asked = []
+    for k, planned in enumerate(shots):
+        if not planned.cut_in:
+            continue
+        ask = planned.shot.cut_in
+        start = starts[k]
+        end = sound_ends.get(k)
+        seconds = ask.seconds if ask.seconds else (planned.shot.clip.duration if planned.shot.clip else None)
+        if seconds is None:
+            seconds = end - start if end is not None and end > start else manifest.CUT_IN_HOLD
+        asked.append((start, k, seconds, min(ask.fade, seconds / 2) if ask.fade > 0 else 0.0))
+    asked.sort(key=lambda a: (a[0], a[1]))
+    windows = []
+    for n, (start, k, seconds, fade) in enumerate(asked):
+        following = asked[n + 1] if n + 1 < len(asked) else None
+        joined = following is not None and following[0] <= start + seconds + manifest.CUT_IN_JOIN
+        end = following[0] + following[3] if joined else start + seconds
+        windows.append(manifest.CutInWindow(shots[k], start, end, fade, 0.0 if joined else fade))
+    return windows
+
+
+@contextmanager
+def _v245_windows():
+    keep = manifest._cut_in_windows
+    manifest._cut_in_windows = v245_cut_in_windows
+    try:
+        yield
+    finally:
+        manifest._cut_in_windows = keep
+
+
+def _windows(timeline: manifest.Timeline) -> list:
+    return [(w.shot.id, w.start, w.end, w.fade_in, w.fade_out) for w in timeline.cut_ins]
+
+
+def test_only_the_fade_out_of_a_cut_in_that_reaches_the_films_end_changes_never_a_length_or_a_start():
+    """Stories with cut-ins of every sort (some the last thing in the film, some gone well before it) are planned by v245's windows and by today's: the
+    film's length and every number of every shot, line, sound and cue are the same to the last digit, and every window is too (where it comes in, where it
+    goes, its fade in), except that the fade out is 0 for one that is still up when the film ends. Everything before it keeps its fade out."""
+    rng = random.Random(246)
+    reaching = earlier = faded = 0
+    for n in range(STORIES):
+        story = _story(rng)
+        story = Manifest(**{**story.__dict__, "shots": [replace(s, cut_in=CutIn(seconds=rng.choice([None, 1.0, 3.0, 12.0]), fade=rng.choice([0.0, 0.4, 1.5]))) if rng.random() < 0.4 else s for s in story.shots]})
+        new = manifest.plan(story)
+        with _v245_windows():
+            old = manifest.plan(story)
+        assert _numbers(new) == _numbers(old), f"story {n}"
+        assert len(new.cut_ins) == len(old.cut_ins), f"story {n}"
+        for a, b in zip(new.cut_ins, old.cut_ins, strict=True):
+            assert (a.shot.id, a.start, a.end, a.fade_in) == (b.shot.id, b.start, b.end, b.fade_in), f"story {n}"
+            if a.end >= new.duration - 1e-3:  # up to the film's end
+                reaching += 1
+                faded += b.fade_out > 0
+                assert a.fade_out == 0.0, f"story {n}"
+            else:
+                earlier += 1
+                assert a.fade_out == b.fade_out, f"story {n}"
+    assert reaching > 300 and earlier > 1000 and faded > 100  # the stories had plenty of both, and the old fade out at the end was often there to lose

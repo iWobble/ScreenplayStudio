@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import camera, captions, ffmpeg
 from . import clip as clips
-from .manifest import MAX_SHORT_SECONDS, Ambience, Manifest, Move, Overlay, PlannedShot, Rock, Shot, Timeline, plan
+from .manifest import CUT_IN_AT_END, MAX_SHORT_SECONDS, Ambience, Manifest, Move, Overlay, PlannedShot, Rock, Shot, Timeline, plan
 
 SUPERSAMPLE = 4  # zoompan steps in whole pixels of the picture it moves over: on 4x the frame a slow move is 0.25-pixel steps, where 2x showed a faint jitter
 SAMPLE_RATE = 48000
@@ -761,14 +761,17 @@ def cut_in_layers(timeline: Timeline, size: tuple[int, int], fps: int, first: in
             picture = f"[ci{n}p]"
             parts.append(clips.video_filter(shot.clip, index, size, fps, up, fitted, picture, tag=f"c{n}"))
             index += 1
-        steps = [f"format={'rgba' if w.fade_in > 0 or w.fade_out > 0 else 'yuv420p'}", f"setpts=PTS-STARTPTS+{w.start:.4f}/TB"]  # onto the film's clock, then the fades are on it
+        asked_alpha = w.fade_in > 0 or w.fade_out > 0
+        steps = ["format=yuv420p", f"setpts=PTS-STARTPTS+{w.start:.4f}/TB"]  # onto the film's clock, then the fades are on it
+        if end_fade > 0 and w.end >= timeline.duration - CUT_IN_AT_END:  # the film's own fade to black (FADE OUT.) takes this picture down with it
+            d = min(end_fade, up)
+            steps.append(f"fade=t=out:st={w.end - d:.4f}:d={d:.4f}")  # (while it is still opaque: on a picture with alpha, `fade` takes the alpha down too and the picture under it shows through)
+        if asked_alpha:
+            steps.append("format=rgba")
         if w.fade_in > 0:
             steps.append(f"fade=t=in:st={w.start:.4f}:d={w.fade_in:.4f}:alpha=1")
         if w.fade_out > 0:
             steps.append(f"fade=t=out:st={w.end - w.fade_out:.4f}:d={w.fade_out:.4f}:alpha=1")
-        if end_fade > 0 and w.end >= timeline.duration - 1e-3:  # the film's own fade to black (FADE OUT.) takes this picture down with it
-            d = min(end_fade, up)
-            steps.append(f"fade=t=out:st={w.end - d:.4f}:d={d:.4f}")
         parts.append(f"{picture}{','.join(steps)}[ci{n}]")
         parts.append(f"{top}[ci{n}]overlay=eof_action=pass:enable='gte(t,{w.start:.4f})*lt(t,{w.end:.4f})'[cv{n}]")
         top = f"[cv{n}]"
