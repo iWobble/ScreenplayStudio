@@ -1049,6 +1049,21 @@ def test_the_capture_fields_are_in_the_beat_type_and_in_the_added_fields():
     assert all(b["kind"] == "entry_fields" or b["kind"] != "entry_fields" for b in blueprints.values())
 
 
+def test_the_capture_list_has_its_field_for_fresh_and_older_workspaces_and_its_workflow():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    own = next(f for f in blueprints["story"]["payload"]["schema_json"]["fields"] if f["key"] == "capture_list")
+    added = blueprints["story-capture-list-field"]
+    assert added["kind"] == "entry_fields" and added["payload"]["entry_type"] == "story" and added["payload"]["fields"] == [own]
+    assert own["type"] == "textarea" and own["readOnly"] is True and own["group"] == "Made by Marvin"
+    flow = blueprints["screenplay-capture-list"]["payload"]["definition"]
+    made = flow["actions"][0]
+    assert flow["trigger"]["type"] == "manual" and [i["name"] for i in flow["trigger"]["inputs"]] == ["story"]
+    assert made["entry_type"] == "job" and made["data"] == {"kind": "capture-list", "args": {"story": "${entry.slug}"}, "status": "queued"}
+    from marvin_worker.jobs import check_args
+
+    check_args("capture-list", {"story": "s"})  # the arguments the workflow sends are the job kind's
+
+
 def _redo_writes(slug: str) -> set[str]:
     """The statuses a workflow's Redo answer writes (a step after its Keep / Redo question, when Redo was chosen)."""
     return {

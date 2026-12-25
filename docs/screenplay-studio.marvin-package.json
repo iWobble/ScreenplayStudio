@@ -3452,6 +3452,15 @@
               "group": "Made by Marvin"
             },
             {
+              "key": "capture_list",
+              "label": "Capture list",
+              "type": "textarea",
+              "rows": 12,
+              "readOnly": true,
+              "group": "Made by Marvin",
+              "helpText": "Written by the Screenplay: make the capture list workflow: every screenshot and clip the beats ask for (a Screen or Clip note in the Fountain), as a table: the beat, the name to save the file as, what to capture, where it falls on the film when the lines are recorded, and whether it is there. A file in the library called <story>-<name> (else <name>) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Run it again after you add a file."
+            },
+            {
               "key": "script_pdf",
               "label": "Script (PDF)",
               "type": "asset",
@@ -11260,6 +11269,49 @@
     },
     {
       "kind": "workflow",
+      "slug": "screenplay-capture-list",
+      "name": "Screenplay: make the capture list",
+      "description": "List the screenshots and clips a story needs (the beats that name one with a Screen or Clip note) in the story's Capture list: the name to save each as, what to capture, where it falls on the film and whether it is there. A file in the library called <story>-<name> (else <name>) is put into its beat. It spends nothing and calls no AI.",
+      "required": false,
+      "category": "General",
+      "source": "core",
+      "requires": [],
+      "parameters": [],
+      "payload": {
+        "name": "Screenplay: make the capture list",
+        "definition": {
+          "trigger": {
+            "type": "manual",
+            "inputs": [
+              {
+                "name": "story",
+                "label": "Story",
+                "type": "entry",
+                "required": true
+              }
+            ]
+          },
+          "actions": [
+            {
+              "kind": "entry",
+              "op": "create",
+              "entry_type": "job",
+              "title": "Make the capture list: ${entry.title}",
+              "status": "draft",
+              "data": {
+                "kind": "capture-list",
+                "args": {
+                  "story": "${entry.slug}"
+                },
+                "status": "queued"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "workflow",
       "slug": "screenplay-check-fountain",
       "name": "Screenplay: check the Fountain",
       "description": "Check a story's Fountain for mistakes before it is imported, and change nothing but the story's Fountain check note: a speaker in lower case, a note or a bracket left open, a scene number used for two places, a transition without its colon, a Hold or Sound time that is not a number, characters you cannot see. It also says how long bringing it in takes. Each is listed with its line and what to write. No records are made and nothing is paid for.",
@@ -12467,6 +12519,31 @@
             "type": "textarea",
             "helpText": "Where the camera looks in this picture. A Pic note on its own line above the picture in the Fountain fills it on import ([[Pic: Close on the coin in her fist.]]), on a new beat or one where it is empty; or write the shot words yourself (ON WILL AND SANDRA, UNDER THE TABLE, VARIOUS SHOTS). The still reads it; a person or Claude can edit it.",
             "group": "The shot"
+          }
+        ]
+      }
+    },
+    {
+      "required": false,
+      "category": "General",
+      "source": "core",
+      "requires": [],
+      "parameters": [],
+      "kind": "entry_fields",
+      "slug": "story-capture-list-field",
+      "name": "Capture list (on stories)",
+      "description": "Adds the Capture list to stories: the table the capture list workflow writes. For a workspace whose Story type came with an earlier version; fields a story already has are left alone.",
+      "payload": {
+        "entry_type": "story",
+        "fields": [
+          {
+            "key": "capture_list",
+            "label": "Capture list",
+            "type": "textarea",
+            "rows": 12,
+            "readOnly": true,
+            "group": "Made by Marvin",
+            "helpText": "Written by the Screenplay: make the capture list workflow: every screenshot and clip the beats ask for (a Screen or Clip note in the Fountain), as a table: the beat, the name to save the file as, what to capture, where it falls on the film when the lines are recorded, and whether it is there. A file in the library called <story>-<name> (else <name>) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Run it again after you add a file."
           }
         ]
       }

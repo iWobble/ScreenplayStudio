@@ -15,7 +15,8 @@ from pathlib import Path
 from marvin_worker import marvin_api
 from marvin_worker.jobs import Context, JobError, job_kind
 
-from . import audio_convert, audio_measure, beat_import, build, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
+from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
+from . import lines as speech_lines
 from .looks import trash_old_looks
 
 
@@ -1267,6 +1268,54 @@ def check_ready(job: dict, ctx: Context) -> dict:
     data["readiness"] = text
     _patch_entry(ctx, story_row, data)
     return {"result": {"story": story, "fix": fixes, "look": looks}, "log": text}
+
+
+@job_kind(
+    "capture-list",
+    description="List the screenshots and clips a story needs (the beats that name one with a Screen or Clip note) as a table in the story's Capture list: the beat, the name to save it as, what to capture, where it falls on the film when the lines are recorded, and whether it is there. A file already in the library under the name `<story>-<name>` (else `<name>`) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Nothing is drawn or spent.",
+    inputs={
+        "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
+        "link": {"type": "string", "required": False, "description": "no: only list, link nothing. Anything else (the default) puts a file of the right name into the beat that needs it"},
+        "dry_run": {"type": "string", "required": False, "description": "yes: write the list but link no file"},
+    },
+    produces=[],
+)
+def capture_list(job: dict, ctx: Context) -> dict:
+    story = story_of(job)
+    args = job.get("args") or {}
+    rows = marvin_api.query(ctx.creds, {"entries": story}, limit=1)
+    if not rows:
+        raise JobError(f"no story “{story}” in this workspace")
+    story_row = rows[0]
+    rec = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title"), "_row": e}  # noqa: E731
+    beats = [rec(e) for e in _all(ctx.creds, {"entry_type": "beat", "data": {"story": story}})]
+    held: dict[str, list[dict]] = {}
+    for ln in speech_lines.of_story(_all(ctx.creds, {"entry_type": "speech-line", "data": {"story": story}}), story):
+        held.setdefault(str((ln.get("dataJson") or {}).get("beat")), []).append(ln)
+    linked, ambiguous, log = 0, [], []
+    if str(args.get("link") or "yes").strip().lower() not in ("no", "false", "0") and not _yes(args.get("dry_run")):
+        for found in capture.rows(beats, held, story_row.get("dataJson") or {}):
+            if found["have"]:
+                continue
+            kind, name = found["kind"], found["name"]
+            how, asset = capture.find_asset(ctx.creds, story, kind, name)
+            if how == "ambiguous":
+                ambiguous.append(name)
+                log.append(f"more than one asset is called {name} (or {story}-{name}): rename the one you mean, nothing was linked for beat {', '.join(found['beats'])}")
+            elif asset:
+                for beat in beats:
+                    if str(beat.get("number")) in found["beats"] and not str(beat.get("clip" if kind == "clip" else "still") or "").strip():
+                        data = {k: v for k, v in beat.items() if k not in ("slug", "title", "_row")}
+                        data["clip" if kind == "clip" else "still"] = asset
+                        _patch_entry(ctx, beat["_row"], data)
+                        beat["clip" if kind == "clip" else "still"] = asset  # the list below says it is there
+                        linked += 1
+                log.append(f"beat {', '.join(found['beats'])}: {name} is the library file {asset}")
+    found = capture.rows(beats, held, story_row.get("dataJson") or {})
+    text = capture.markdown(found, str(story_row.get("title") or story))
+    _save_story(ctx, story_row, {"capture_list": text})
+    needed = sum(1 for r in found if not r["have"])
+    return {"result": {"story": story, "needed": needed, "have": len(found) - needed, "linked": linked, "ambiguous": ambiguous}, "log": "\n".join([text, *log])}
 
 
 @job_kind(
