@@ -257,7 +257,7 @@ def edges_of(timeline: Timeline, fps: int, end_fade: float = 0.0) -> list[Edges]
     """Per shot, the effect of the transitions around it. A transition is *into* a shot, from the one before, and one never takes more than half of
     either shot. Cuts do nothing; a fade splits its time over the two shots; a dissolve takes half from each. Nothing comes before the first shot, so
     its transition (FADE IN:) is a fade up from black over its whole length; `end_fade` seconds is the last shot's fade down to black (FADE OUT.)."""
-    shots = timeline.shots
+    shots = timeline.pictures  # a cut-in has no turn of its own: the transitions are between the pictures
     edges = [Edges() for _ in shots]
     opening = shots[0].shot if shots else None
     if opening is not None and opening.transition != "cut" and opening.transition_seconds > 0:
@@ -345,7 +345,7 @@ def _pieces(planned: PlannedShot, silences: list[tuple[float, dict]] | None = No
     effects = [(fx, planned.audio_start + (planned.sfx_at[i] if i < len(planned.sfx_at) else max(fx.at, -planned.audio_start))) for i, fx in enumerate(planned.shot.sfx)]
     return [(p.line.audio, p.start, p.line.volume, _cut(p.line), f"lowpass=f={MUFFLE_HZ}," if p.line.muffled else "", p.line.duration) for p in planned.lines if p.line.audio] + [
         (fx.audio, at, fx.volume, f"atrim=end={fx.trim:.4f},asetpts=PTS-STARTPTS," if fx.trim else "", fades(fx.duration, fx.fade_in, max(fx.fade_out, TRIM_FADE) if fx.trim else fx.fade_out) + _hushed(silences, at, fx.duration), fx.duration) for fx, at in effects
-    ] + ([(c.video, planned.start, c.volume, clips.audio_cut(c), "", c.duration)] if clips.heard(c := planned.shot.clip) else [])  # the clip's sound, with its picture
+    ] + ([(c.video, planned.start, c.volume, clips.audio_cut(c), "", c.duration)] if not planned.cut_in and clips.heard(c := planned.shot.clip) else [])  # the clip's sound, with its picture (one that cuts in plays without it)
 
 
 SAME_MOMENT = 0.05  # seconds: a sound that starts this close to dead air starts with it (the cue's own sound), and is not silenced
@@ -422,7 +422,7 @@ def narration(timeline: Timeline, work: Path) -> Path:
     """The film's spoken lines and sound effects as one wav, exactly the film's length (`work/narration.wav`). When each shot's sound stays inside its
     picture, per shot and joined (as it always was); else laid on the film's own clock, each sound at its place, so a voice runs on across a cut."""
     out = work / "narration.wav"
-    if stays_in_its_shot(timeline):
+    if not timeline.cut_ins and stays_in_its_shot(timeline):  # a cut-in's words lie outside any picture of its own: the sound is laid on the film's clock
         wavs = []
         for i, planned in enumerate(timeline.shots):
             wav = work / f"narration{i:03d}.wav"
@@ -471,7 +471,7 @@ def beds(timeline: Timeline) -> list[Bed]:
 
 def _runs(timeline: Timeline, bed_of: Callable[[Shot], Ambience | None], *, over: bool = False) -> list[Bed]:
     runs: list[Bed] = []
-    for planned in timeline.shots:
+    for planned in timeline.pictures:
         amb = bed_of(planned.shot)
         if amb is None:
             continue
@@ -597,10 +597,10 @@ def _video_parts(clips: list[Path], timeline: Timeline, edges: list[Edges], work
         return clips
     parts: list[Path] = []
     for i, clip in enumerate(clips):
-        frames = clip_frames(timeline.shots[i], fps)
+        frames = clip_frames(timeline.pictures[i], fps)
         if i > 0 and edges[i].blend_in:
             seg = work / f"dissolve{i:03d}.mp4"
-            _dissolve(clips[i - 1], clip, clip_frames(timeline.shots[i - 1], fps), edges[i].blend_in, fps, seg, draft=draft)
+            _dissolve(clips[i - 1], clip, clip_frames(timeline.pictures[i - 1], fps), edges[i].blend_in, fps, seg, draft=draft)
             parts.append(seg)
         parts.append(_body(clip, frames, edges[i], work / f"body{i:03d}.mp4", draft=draft))
     return parts
@@ -623,7 +623,7 @@ def render(manifest: Manifest, out: Path, *, draft: bool = False, keep: Path | N
         work.mkdir(parents=True, exist_ok=True)
         clips = []
         edges = edges_of(timeline, fps, manifest.end_transition_seconds if manifest.end_transition == "fade" else 0.0)  # how the transitions treat each shot's ends (all cuts: nothing)
-        for i, planned in enumerate(timeline.shots):
+        for i, planned in enumerate(timeline.pictures):  # (a cut-in is laid over these in the final encode)
             clip = work / f"clip{i:03d}.mp4"
             _clip(planned, size, fps, clip, draft=draft, edge=edges[i])
             clips.append(clip)
@@ -657,7 +657,7 @@ def speech_windows(timeline: Timeline) -> list[tuple[float, float]]:
     """When someone is speaking, as (start, end) seconds on the film: each line's span, with lines closer than one attack plus one release
     joined, so the music does not pump up in a short pause between two lines and the ramps never overlap."""
     spans = sorted((pl.start, pl.start + pl.line.duration) for p in timeline.shots for pl in p.lines if pl.line.duration > 0)
-    spans = sorted(spans + [(p.start, p.start + p.shot.clip.duration) for p in timeline.shots if clips.heard(p.shot.clip)])  # a clip's sound is a voice
+    spans = sorted(spans + [(p.start, p.start + p.shot.clip.duration) for p in timeline.pictures if clips.heard(p.shot.clip)])  # a clip's sound is a voice
     joined: list[tuple[float, float]] = []
     for begin, end in spans:
         if joined and begin - joined[-1][1] < DUCK_ATTACK + DUCK_RELEASE:
@@ -703,10 +703,10 @@ def music_level(timeline: Timeline, base: float, ramp: float = MUSIC_RAMP) -> st
     """The music's volume over the film as one ffmpeg expression, or None when no shot asks for a level of its own. A shot's `music_volume`
     replaces the story's level while it plays (0 = silence); the level eases between shots over `ramp` seconds, centred on the cut."""
     return _eased(
-        [(p.start, p.start + p.duration, p.shot.music_volume if p.shot.music_volume is not None else base) for p in timeline.shots],
+        [(p.start, p.start + p.duration, p.shot.music_volume if p.shot.music_volume is not None else base) for p in timeline.pictures],
         base,
         ramp,
-        [(p.shot.music_fade_in, p.shot.music_fade_out) for p in timeline.shots],
+        [(p.shot.music_fade_in, p.shot.music_fade_out) for p in timeline.pictures],
     )
 
 
@@ -716,12 +716,12 @@ BED_RAMP = 1.0  # seconds a change of the story's bed (its level, its muffling) 
 def story_bed_level(timeline: Timeline, base: float, ramp: float = BED_RAMP) -> str | None:
     """The story's own ambience bed's level over the film, or None when no shot turns it up or down: a shot's `bed_volume` replaces the story's level
     while it plays. The bed itself runs on without a seam; only its level eases."""
-    return _eased([(p.start, p.start + p.duration, p.shot.bed_volume if p.shot.bed_volume is not None else base) for p in timeline.shots], base, ramp)
+    return _eased([(p.start, p.start + p.duration, p.shot.bed_volume if p.shot.bed_volume is not None else base) for p in timeline.pictures], base, ramp)
 
 
 def story_bed_muffle(timeline: Timeline, ramp: float = BED_RAMP) -> str | None:
     """How far the story's bed is heard from inside over the film (0 as it is, 1 muffled), or None when no shot is indoors."""
-    return _eased([(p.start, p.start + p.duration, 1.0 if p.shot.bed_muffled else 0.0) for p in timeline.shots], 0.0, ramp)
+    return _eased([(p.start, p.start + p.duration, 1.0 if p.shot.bed_muffled else 0.0) for p in timeline.pictures], 0.0, ramp)
 
 
 def _shifted(expr: str, begin: float) -> str:
@@ -733,6 +733,46 @@ def final_video_args(draft: bool) -> list[str]:
     """The film's own encode. A draft was ultrafast at CRF 28, which let a textured still shimmer as the camera moved (the texture froze and jumped):
     veryfast at 23 is still quick and follows the move."""
     return ["-c:v", "libx264", "-preset", "veryfast" if draft else "medium", "-crf", "23" if draft else "18", "-pix_fmt", "yuv420p"]
+
+
+def cut_in_layers(timeline: Timeline, size: tuple[int, int], fps: int, first: int, end_fade: float = 0.0) -> tuple[list[str], list[str], str]:
+    """The pictures laid over the film (v245): the ffmpeg inputs (from input number `first`), the filter graph parts, and the label the film comes out
+    as, for the final encode to put the captions on. Each picture is its still fitted inside the frame on the story's card colour (it does not move; a
+    screenshot is not cropped), with its clip laid on that as a clip is (`clip.py`: trimmed, its own sound left out), placed on the film's clock and
+    laid over the film while its window lasts: a cut is a window, a cross-fade the picture's alpha rising and falling over it. One still up when the
+    film ends, with the story's end fade on, fades to black with the film. Nothing here is a pass of its own: the inputs only last as long as they are up."""
+    width, height = size
+    args: list[str] = []
+    parts: list[str] = []
+    top = "[0:v]"
+    index = first
+    for n, w in enumerate(timeline.cut_ins):
+        shot, up = w.shot, w.end - w.start
+        args += ["-loop", "1", "-framerate", str(fps), "-t", f"{up:.3f}", "-i", str(shot.still)]
+        fitted = f"[ci{n}b]"
+        parts.append(
+            f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={(shot.cut_in.color if shot.cut_in else '') or 'black'},setsar=1,fps={fps},format=yuv420p{fitted}"
+        )
+        index += 1
+        picture = fitted
+        if shot.clip is not None:
+            args += ["-i", str(shot.clip.video)]
+            picture = f"[ci{n}p]"
+            parts.append(clips.video_filter(shot.clip, index, size, fps, up, fitted, picture, tag=f"c{n}"))
+            index += 1
+        steps = [f"format={'rgba' if w.fade_in > 0 or w.fade_out > 0 else 'yuv420p'}", f"setpts=PTS-STARTPTS+{w.start:.4f}/TB"]  # onto the film's clock, then the fades are on it
+        if w.fade_in > 0:
+            steps.append(f"fade=t=in:st={w.start:.4f}:d={w.fade_in:.4f}:alpha=1")
+        if w.fade_out > 0:
+            steps.append(f"fade=t=out:st={w.end - w.fade_out:.4f}:d={w.fade_out:.4f}:alpha=1")
+        if end_fade > 0 and w.end >= timeline.duration - 1e-3:  # the film's own fade to black (FADE OUT.) takes this picture down with it
+            d = min(end_fade, up)
+            steps.append(f"fade=t=out:st={w.end - d:.4f}:d={d:.4f}")
+        parts.append(f"{picture}{','.join(steps)}[ci{n}]")
+        parts.append(f"{top}[ci{n}]overlay=eof_action=pass:enable='gte(t,{w.start:.4f})*lt(t,{w.end:.4f})'[cv{n}]")
+        top = f"[cv{n}]"
+    return args, parts, top
 
 
 def _final(manifest: Manifest, timeline: Timeline, work: Path, out: Path, size, fps, *, draft: bool) -> None:
@@ -763,9 +803,16 @@ def _final(manifest: Manifest, timeline: Timeline, work: Path, out: Path, size, 
     if manifest.loudnorm:
         chain.append(f"{audio}loudnorm=I={manifest.loudness:g}:TP=-1.5:LRA=11[aout]")
         audio = "[aout]"
-    cmd += ["-filter_complex", ";".join(chain)] if chain else []
+    video = ["-vf", "subtitles=captions.ass", "-map", "0:v"]
+    graph = list(chain)
+    if timeline.cut_ins:  # the pictures laid over the film, on the film's clock, under the captions: no encode of their own
+        args, layers, top = cut_in_layers(timeline, size, fps, 3 if manifest.music else 2, manifest.end_transition_seconds if manifest.end_transition == "fade" else 0.0)
+        cmd += args
+        graph += [*layers, f"{top}subtitles=captions.ass[vout]"]
+        video = ["-map", "[vout]"]
+    cmd += ["-filter_complex", ";".join(graph)] if graph else []
     cmd += [
-        "-vf", "subtitles=captions.ass", "-map", "0:v", "-map", audio if chain else "1:a",
+        *video, "-map", audio if chain else "1:a",
         *final_video_args(draft), "-r", str(fps),
         "-c:a", "aac", "-b:a", "192k", "-ar", str(SAMPLE_RATE), "-t", f"{timeline.duration:.3f}", "-movflags", "+faststart",
         "-metadata", f"title={manifest.title}", str(out.resolve()),

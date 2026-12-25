@@ -95,7 +95,14 @@ def make(m: manifest.Manifest, work: Path, *, audio_url: str | None = None) -> d
         audio_src = audio_url
     shots = []
     titles = {c.id: c.title for c in m.chapters}
-    for n, planned in enumerate(timeline.shots):
+    said = {id(p): list(p.lines) for p in timeline.pictures}  # a cut-in has no picture of its own here: its words are said over the picture before it
+    host = None
+    for planned in timeline.shots:
+        if planned.cut_in and host is not None:
+            said[id(host)] += planned.lines
+        elif not planned.cut_in:
+            host = planned
+    for n, planned in enumerate(timeline.pictures):
         s = planned.shot
         beat = f"Beat {s.id[1:]}" if s.id.startswith("b") else s.id
         shots.append(
@@ -107,7 +114,7 @@ def make(m: manifest.Manifest, work: Path, *, audio_url: str | None = None) -> d
                 "image": _small(s.still, work, n),
                 "from": {"x": s.move_from.x, "y": s.move_from.y, "zoom": s.move_from.zoom},
                 "to": {"x": s.move_to.x, "y": s.move_to.y, "zoom": s.move_to.zoom},
-                "lines": [{"speaker": p.line.speaker, "text": p.line.text, "start": round(p.start, 3), "end": round(p.start + p.line.duration, 3)} for p in planned.lines],
+                "lines": [{"speaker": p.line.speaker, "text": p.line.text, "start": round(p.start, 3), "end": round(p.start + p.line.duration, 3)} for p in said[id(planned)]],
             }
         )
     page = work / "filmstrip.html"
