@@ -112,4 +112,4 @@ def test_it_declares_what_it_takes_so_a_worker_can_tell_marvin():
 
     meta = META["transcribe"]
     assert meta["inputs"]["audio"]["type"] == "asset" and "audio/*" in meta["inputs"]["audio"]["accepts"]
-    assert meta["inputs"]["language"]["required"] is False and "faster-whisper" in meta["needs"]
+    assert meta["inputs"]["language"]["required"] is False and meta["needs"] == ["python:faster_whisper"]

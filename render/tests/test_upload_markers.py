@@ -38,13 +38,6 @@ def test_a_file_made_from_one_recording_names_it_and_the_rest_do_not():
     assert derived == ["storyrender", "storyrender", "storytranscribe"]
 
 
-class _Voices(Context):
-    def marvin(self, *args: str) -> object:
-        if args[:3] == ("platform", "integrations", "run"):
-            return {"result": {"voices": [{"voice_id": "el-123", "name": "Brian - Deep, Resonant", "preview_url": "https://example.test/brian.mp3", "labels": {}}]}}
-        return {"id": "tag-1"}
-
-
 def test_a_voice_preview_says_it_is_one(tmp_path, monkeypatch):
     api, uploaded = jobs.marvin_api, []
     monkeypatch.setattr(api, "entries", lambda creds: [])
@@ -53,12 +46,16 @@ def test_a_voice_preview_says_it_is_one(tmp_path, monkeypatch):
     def request(creds, path, *, method="GET", data=None, content_type=None, **_kw):
         if path == "/api/platform/entry-types":
             return json.dumps([{"slug": "voice", "id": "type-voice"}]).encode()
+        if path == "/api/groups/integrations":
+            return json.dumps([{"slug": "elevenlabs", "id": "int-1"}]).encode()
+        if path.endswith("/actions/list_voices"):
+            return json.dumps({"ok": True, "result": {"voices": [{"voice_id": "el-123", "name": "Brian - Deep, Resonant", "preview_url": "https://example.test/brian.mp3", "labels": {}}]}}).encode()
         return json.dumps({"id": "entry-1"}).encode()
 
     monkeypatch.setattr(api, "request", request)
     monkeypatch.setattr(api, "upload_asset", lambda creds, file, **kw: uploaded.append(kw) or {"id": "preview-1"})
 
-    jobs.import_voices({"job": "import-voices-1", "args": {}}, _Voices(creds=("http://m", "t"), work=tmp_path))
+    jobs.import_voices({"job": "import-voices-1", "args": {}}, Context(creds=("http://m", "t"), work=tmp_path))
 
     (preview,) = uploaded
     assert preview["metadata"] == {"kind": "voice-preview", "voice": preview["slug"].removesuffix("-clip"), "elevenlabs_voice_id": "el-123"}

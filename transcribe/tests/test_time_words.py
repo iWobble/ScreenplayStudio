@@ -116,7 +116,7 @@ def test_a_silent_recording_a_missing_take_and_a_take_with_no_recording_each_say
 
 def test_it_declares_what_it_takes():
     meta = META["time-words"]
-    assert meta["inputs"]["entry"]["type"] == "string" and meta["inputs"]["language"]["required"] is False and "faster-whisper" in meta["needs"]
+    assert meta["inputs"]["entry"]["type"] == "string" and meta["inputs"]["language"]["required"] is False and meta["needs"] == ["python:faster_whisper"]
 
 
 def test_a_report_also_writes_what_was_heard_how_fast_and_how_much_of_the_line_was_said(tmp_path, monkeypatch):

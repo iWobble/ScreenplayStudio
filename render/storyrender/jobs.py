@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 from datetime import datetime, timedelta, timezone
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -611,6 +612,39 @@ def make_filmstrip(job: dict, ctx: Context) -> dict:
     return {"result": {"filmstrip": asset["id"], "url": asset.get("publicUrl"), "seconds": made["seconds"], "shots": made["shots"]}, "log": note}
 
 
+def _again_safely(creds, path: str, body: dict) -> object:
+    """POST a call that does the same when it is sent twice (a read action, find-or-create, attach), so marvin_api sends it again after a lost
+    answer instead of failing the job (`done` returning None says: nothing to look up, send it again)."""
+    answer = marvin_api.request(creds, path, method="POST", data=json.dumps(body).encode(), content_type="application/json", done=lambda: None)
+    return json.loads(answer) if answer.strip() else None
+
+
+def _integration_action(creds, integration: str, action: str, args: dict) -> dict:
+    """Run one action of a workspace's integration (named by slug) and return Marvin's answer, `{ok, result}`: what
+    `marvin platform integrations run <integration> <action> --data ...` did, without the CLI (and so without Node in the image)."""
+    rows = json.loads(marvin_api.request(creds, "/api/groups/integrations"))
+    found = next((r for r in rows if integration in (r.get("slug"), r.get("id"))), None)
+    if found is None:
+        raise JobError(f"this workspace has no “{integration}” integration: connect it in Settings -> Integrations first")
+    out = _again_safely(creds, f"/api/groups/integrations/{urllib.parse.quote(str(found['id']), safe='')}/actions/{urllib.parse.quote(action, safe='')}", args)
+    if not isinstance(out, dict) or out.get("ok") is False:
+        raise JobError(f"the {integration} integration's {action} did not work: {str((out or {}).get('result') or out)[:300]}")
+    return out
+
+
+def _tag_id(creds, name: str) -> str:
+    """The id of the workspace tag with this name: Marvin finds it, or makes it (the same name always gives the same tag)."""
+    tag = _again_safely(creds, "/api/platform/tags", {"name": name})
+    if not isinstance(tag, dict) or not tag.get("id"):
+        raise JobError(f"Marvin gave no tag for “{name}”")
+    return str(tag["id"])
+
+
+def _attach_tag(creds, tag_id: str, entry_id: str) -> None:
+    """Tag an entry; tagging it again is a no-op in Marvin."""
+    _again_safely(creds, f"/api/platform/tags/{urllib.parse.quote(tag_id, safe='')}/entries/{urllib.parse.quote(str(entry_id), safe='')}", {})
+
+
 @job_kind(
     "import-voices",
     description="Bring the voices on the workspace's ElevenLabs key into Marvin as voice records, with a preview clip to hear and the labels (gender, age, accent, style) as tags. Voices already imported are left alone",
@@ -622,7 +656,7 @@ def import_voices(job: dict, ctx: Context) -> dict:
     args = (job.get("args") or {}) if isinstance(job.get("args"), dict) else {}
     term = voices.search_term(args.get("search"))
     asked = {"limit": 100, **({"search": term} if term else {})}
-    out = ctx.marvin("platform", "integrations", "run", "elevenlabs", "list_voices", "--data", json.dumps(asked))
+    out = _integration_action(ctx.creds, "elevenlabs", "list_voices", asked)
     listed = ((out or {}).get("result") or out or {}).get("voices") or []
     ctx.note(f"{len(listed)} voices on the key")
     rows = marvin_api.entries(ctx.creds)
@@ -647,8 +681,8 @@ def import_voices(job: dict, ctx: Context) -> dict:
         entry = json.loads(marvin_api.request(ctx.creds, "/api/platform/entries", method="POST", data=json.dumps(body).encode(), content_type="application/json"))
         for name in voices.tags_for(v.get("labels")):
             if name not in tag_ids:
-                tag_ids[name] = str((ctx.marvin("platform", "tags", "create", "--name", name) or {}).get("id"))
-            ctx.marvin("platform", "tags", "attach", tag_ids[name], "--entry", entry["id"])
+                tag_ids[name] = _tag_id(ctx.creds, name)
+            _attach_tag(ctx.creds, tag_ids[name], entry["id"])
         made.append(v.get("name") or slug)
     note = f"{len(made)} new voice(s): {', '.join(made)}." if made else "No new voices: everything on the key is already in Marvin."
     return {"result": {"listed": len(listed), "created": made, "already": len(listed) - len(made)}, "log": f"{len(listed)} voices on the key. {note}"}

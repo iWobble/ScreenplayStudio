@@ -65,7 +65,7 @@ LABEL = {"text": "transcript", "timestamped": "transcript with times", "paragrap
         "model": {"type": "string", "required": False, "description": "tiny, base, small, medium or large-v3 (default small)"},
     },
     produces=["text/plain", "application/json"],
-    needs=["faster-whisper"],
+    needs=["python:faster_whisper"],
 )
 def transcribe(job: dict, ctx: Context) -> dict:
     """An asset's speech as text, kept as assets and named on the job's result, with the recording's own id (`source_id`): the job may be
@@ -121,7 +121,7 @@ def heard_words(model, audio: Path, *, language: str | None = None, hotwords: st
         "report": {"type": "string", "required": False, "description": "yes to also write what was heard on the entry: the words (heard), the language, the pace (words_per_minute) and how much of the written text was said (match, percent)"},
     },
     produces=[],
-    needs=["faster-whisper"],
+    needs=["python:faster_whisper"],
 )
 def time_words(job: dict, ctx: Context) -> dict:
     """A take's recording → the time of each word of its text, written into the recording's metadata as `words`."""
@@ -181,7 +181,7 @@ def _clip_now(ctx: Context, slug: str, field: str) -> tuple[dict, str]:
         "model": {"type": "string", "required": False, "description": "tiny, base, small, medium or large-v3 (default small)"},
     },
     produces=[],
-    needs=["faster-whisper"],
+    needs=["python:faster_whisper"],
 )
 def transcribe_clip(job: dict, ctx: Context) -> dict:
     """A beat's clip → what is said in it, as `clip_text` and `clip_words` ([{word, start, end}]) on the beat, while the beat still holds that clip."""
