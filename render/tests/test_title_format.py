@@ -81,3 +81,14 @@ def test_the_complete_script_writes_the_title_pages_other_entries_back_once(cast
     run(ctx)
     again = script.fountain_complete(_records(other)).split("\n\n", 1)[0].split("\n")
     assert "Format: Short Screenplay" in again and sum(1 for ln in again if ln.lower().startswith("format:")) == 1
+
+
+def test_an_entry_the_script_writes_from_a_field_is_not_written_twice(casting):
+    text = TEXT.format(fmt="wide-16x9").replace("Staging rules:", "Music: a slow tune\nPlatform: youtube\nStaging rules:")
+    fake, ctx = casting(text)
+    run(ctx)
+    records = _records(fake)
+    records["story"]["dataJson"]["music"] = "s-score"
+    records["story"]["dataJson"]["platform"] = "youtube"
+    page = script.fountain_complete(records).split("\n\n", 1)[0].split("\n")
+    assert sum(1 for ln in page if ln.lower().startswith("music:")) == 1 and sum(1 for ln in page if ln.lower().startswith("platform:")) == 1

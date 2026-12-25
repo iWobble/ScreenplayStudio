@@ -274,11 +274,12 @@ def _other_entries(sd: dict) -> list[str]:
     """The title page entries the import kept in `title_page_other` (`staging_rules: …`, `format: Short Screenplay`) written as title page entries
     again, a value of several lines continuing on lines indented by four spaces. A `Format:` the story's own format already says is not written twice."""
     out: list[str] = []
+    written = {k for k in ("world", "format", "music", "platform") if _clean(sd.get(k))} | ({"length"} if _seconds(sd.get("target_seconds")) else set())  # the title page entries written from fields above
     skipping = False
     for ln in str(sd.get("title_page_other") or "").split("\n"):
         m = _OTHER_ENTRY.fullmatch(ln)
         if m:
-            skipping = m.group(1) == "format" and bool(_clean(sd.get("format")))
+            skipping = m.group(1) in written
             if not skipping:
                 out.append(f"{m.group(1).replace('_', ' ').capitalize()}: {m.group(2)}")
         elif ln.strip() and not skipping and out:
