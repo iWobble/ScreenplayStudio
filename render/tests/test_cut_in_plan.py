@@ -132,6 +132,33 @@ def test_a_cut_in_at_the_end_holds_the_film_until_its_picture_goes_as_a_ringing_
     assert (mid.duration, mid.shots[2].duration) == (25, 4 + 15)
 
 
+def test_a_cut_in_still_up_when_the_film_ends_stays_to_the_end_with_no_fade_out_one_that_ends_sooner_keeps_its_fade_out():
+    """A film ends on its last screen: a cross-fade out at the end would dissolve it into the picture before it in the film's last half second. Only the
+    fade OUT goes (the fade in stays), and only for a cut-in whose window reaches the film's end; no length or start changes."""
+    outlasts = _plan(_spoken("a", 5), _screen("b", 2, up=10, fade=0.4))  # up to 15: the film waits for it (7 by its words)
+    assert _cut(outlasts, "b") == (5, 10, 0.4, 0.0) and outlasts.duration == 15 == outlasts.cut_ins[-1].end
+    exact = _plan(_spoken("a", 5), _screen("b", 3, up=3, fade=0.4))  # its own seconds end exactly where its words, and so the film, do
+    assert _cut(exact, "b") == (5, 3, 0.4, 0.0) and exact.duration == 8
+    ahead = _plan(_spoken("a", 5), _screen("b", 1, up=20, fade=0.4), _spoken("c", 4))  # up past the last beat's words: that beat waits for it
+    assert _cut(ahead, "b") == (5, 20, 0.4, 0.0) and ahead.duration == 25
+    sooner = _plan(_spoken("a", 5), _screen("b", 2, up=3, fade=0.4), _spoken("c", 10))  # gone at 8, the film runs to 17
+    assert _cut(sooner, "b") == (5, 3, 0.4, 0.4) and sooner.duration == 17
+    held = _plan(_spoken("a", 5), _screen("b", 3, up=3, fade=0.4), end_hold=1.0)  # gone where its words end, the end hold shows the picture before it
+    assert _cut(held, "b") == (5, 3, 0.4, 0.4) and held.duration == 9
+    cut = _plan(_spoken("a", 5), _screen("b", 2, up=10))  # a cut has no fades either way: as it was
+    assert _cut(cut, "b") == (5, 10, 0.0, 0.0)
+
+
+def test_a_cut_in_followed_by_another_within_06_s_still_hands_over_and_only_the_one_at_the_end_loses_its_fade_out():
+    t = _plan(_spoken("a", 5), _screen("b", 1.5, up=1, fade=0.4), _screen("c", 2, up=6, fade=0.4))  # c: up from 6.5 to 12.5, the film's end
+    assert _cut(t, "b") == (5, pytest.approx(1.9), 0.4, 0.0)  # b goes where c has faded in, as before
+    assert _cut(t, "c") == (6.5, 6, 0.4, 0.0) and t.duration == 12.5
+    apart = _plan(_spoken("a", 5), _screen("b", 1.5, up=1, fade=0.4), _screen("c", 2, up=6, fade=0.4), _spoken("d", 20))
+    assert _cut(apart, "b")[3] == 0.0 and _cut(apart, "c")[3] == 0.4  # the same two, with the film running on past them: c fades out at its end
+    mid = _plan(_spoken("a", 5), _screen("b", 1, up=1.5, fade=0.4), _screen("c", 1, up=1, fade=0.4), _spoken("d", 10))
+    assert _cut(mid, "b")[3] == 0.0 and _cut(mid, "c")[3] == 0.4  # a screen well before the end fades out as ever
+
+
 def test_with_nothing_before_it_it_is_an_ordinary_shot_the_first_of_the_film_the_one_after_the_title_card_the_first_of_a_chapter():
     opens = _plan(_screen("a", 2, up=6), _spoken("b", 3))
     assert (opens.cut_ins, opens.shots[0].duration, opens.duration) == ([], 6, 9)  # nothing to cut over: it holds, as a beat does

@@ -130,6 +130,54 @@ def test_a_screen_still_up_when_the_film_ends_goes_down_with_the_films_fade_out(
     assert _near(_frame_rgb(film, 4.0), (0, 0, 255)) and sum(_frame_rgb(film, 5.9)) < 90  # blue, then down to black as the film ends
 
 
+def _last_screen_film(tmp_path: Path, **film) -> tuple[Path, dict]:
+    """red (a: 2 s) | a screen (b: 1 s of words, up 4 s, cross-fading 0.4 s each way) that is still up when the film ends: 2 + 4 = 6 s."""
+    red = _colour(tmp_path / "red.png", "red")
+    shot = _picture(tmp_path / "screen.png", "blue")
+    shots = [
+        Shot("a", red, lines=[Line("a", _tone(tmp_path / "a.wav", 2.0, 440), 2.0)], lead=0, gap=0, tail=0),
+        Shot("b", shot, lines=[Line("b", _tone(tmp_path / "b.wav", 1.0, 880), 1.0)], lead=0, gap=0, tail=0, hold=4.0, cut_in=CutIn(seconds=4.0, fade=0.4, color=BAR)),
+    ]
+    out = tmp_path / "film.mp4"
+    return out, build.render(Manifest("t", SIZE, 24, shots, loudnorm=False, **film), out)
+
+
+@needs_ffmpeg
+def test_a_screen_still_up_when_the_film_ends_stays_up_to_the_last_frame_instead_of_cross_fading_out_onto_the_picture_before_it(tmp_path):
+    film, result = _last_screen_film(tmp_path)
+    assert abs(result["measured_seconds"] - 6.0) < 0.2  # the film waits for the screen
+    assert _near(_frame_rgb(film, 1.5), (255, 0, 0))  # the picture before it
+    assert _near(_frame_rgb(film, 2.2), (128, 0, 128), slack=45)  # the cross-fade IN is there: half red, half blue
+    assert _near(_frame_rgb(film, 3.5), (0, 0, 255))
+    assert _near(_frame_rgb(film, 5.8), (0, 0, 255))  # 0.2 s before the end: the screen, not a blend with the red under it
+    assert _near(_frame_rgb(film, 5.95), (0, 0, 255))  # and the last frame still is
+
+
+@needs_ffmpeg
+def test_the_films_end_fade_takes_the_last_screen_down_to_black_with_no_picture_before_it_showing_through(tmp_path):
+    film, _ = _last_screen_film(tmp_path, end_transition="fade", end_transition_seconds=1.0)
+    assert _near(_frame_rgb(film, 4.5), (0, 0, 255))  # before the fade starts
+    near_end = _frame_rgb(film, 5.8)  # a fifth of the fade is left: the screen's blue, dark, with no red in it
+    assert 0 < near_end[2] < 120 and near_end[0] < 25 and near_end[1] < 25, near_end
+    assert sum(_frame_rgb(film, 5.95)) < 60  # down to black as the film ends
+
+
+@needs_ffmpeg
+def test_a_screen_that_goes_before_the_film_ends_still_cross_fades_out_onto_the_picture_before_it(tmp_path):
+    red, green = _colour(tmp_path / "red.png", "red"), _colour(tmp_path / "green.png", "green")
+    shot = _picture(tmp_path / "screen.png", "blue")
+    shots = [
+        Shot("a", red, lines=[Line("a", _tone(tmp_path / "a.wav", 2.0, 440), 2.0)], lead=0, gap=0, tail=0),
+        Shot("b", shot, lines=[Line("b", _tone(tmp_path / "b.wav", 1.0, 880), 1.0)], lead=0, gap=0, tail=0, hold=1.0, cut_in=CutIn(seconds=1.0, fade=0.4, color=BAR)),
+        Shot("c", green, lines=[Line("c", _tone(tmp_path / "c.wav", 3.0, 660), 3.0)], lead=0, gap=0, tail=0),
+    ]
+    film = tmp_path / "film.mp4"
+    build.render(Manifest("t", SIZE, 24, shots, loudnorm=False), film)  # the screen is up from 2.0 to 3.0, the film runs to 6.0
+    assert _near(_frame_rgb(film, 2.5), (0, 0, 255))
+    assert _near(_frame_rgb(film, 2.8), (128, 0, 128), slack=45)  # half-way through the cross-fade out (2.6 to 3.0), over the red running on underneath
+    assert _near(_frame_rgb(film, 3.5), (0, 128, 0))  # then the beat after it
+
+
 @needs_ffmpeg
 def test_the_filmstrip_shows_the_picture_before_a_cut_in_with_the_cut_ins_words_said_over_it(tmp_path):
     from storyrender import filmstrip
