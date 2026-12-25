@@ -12,7 +12,7 @@ from pathlib import Path
 
 from marvin_worker import marvin_api
 
-from . import camera, captions, cards, ffmpeg, formats, manifest, numbering, video_notes
+from . import camera, captions, cards, cut_ins, ffmpeg, formats, manifest, numbering, video_notes
 from . import clip as clips
 from . import lines as lines_of
 
@@ -522,7 +522,7 @@ def cut_in_of(beat: dict, story: dict | None = None) -> dict | None:
     `fade` is the cross-fade each way, as the Timeline reads it (Marvin: timelineCutIn.ts `fadeOf`): the beat's own `transition` and `transition_seconds`,
     never the story's (it is how the film gets into a beat, not how a picture comes over it), 0.4 s when it names none; a cut has none. `color` is
     what shows around a picture that does not fill the frame: the story's card colour."""
-    if not (beat.get("cut_in") is True or beat.get("cut_in") in ("true", "yes")):  # as the Timeline reads a checkbox
+    if not cut_ins.is_on(beat.get("cut_in")):  # as the Timeline reads a checkbox
         return None
     seconds = _positive(beat.get("hold_seconds"))
     kind = str(beat.get("transition") or "").strip().lower()

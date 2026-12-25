@@ -15,7 +15,7 @@ from pathlib import Path
 from marvin_worker import marvin_api
 from marvin_worker.jobs import Context, JobError, job_kind
 
-from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
+from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, cut_ins, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
 from . import lines as speech_lines
 from .looks import trash_old_looks
 
@@ -1323,6 +1323,35 @@ def capture_list(job: dict, ctx: Context) -> dict:
     _save_story(ctx, story_row, {"capture_list": text})
     needed = sum(1 for r in found if not r["have"])
     return {"result": {"story": story, "needed": needed, "have": len(found) - needed, "linked": linked, "ambiguous": ambiguous}, "log": "\n".join([text, *log])}
+
+
+@job_kind(
+    "cut-in-screens",
+    description="Move a story's screenshots and clips over to cut-ins, or back: a screen or clip beat that says its seconds (a Screen note's `12s`, a clip's `end:`) is laid OVER the narration for those seconds and then the picture before it returns, instead of being a beat of its own that holds the film still. It ticks Cut in on every such beat that has none yet and has something before it to cut over (the first beat of the film and of a chapter stay as they are), and says what it changed. A beat whose Cut in a person switched off is left as it is. With undo it takes the tick off every beat of the story that has it. Nothing is drawn, recorded or spent; the pictures, notes and seconds are not touched.",
+    inputs={
+        "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
+        "undo": {"type": "string", "required": False, "description": "yes: put the story's cut-ins back as beats of their own (take Cut in off every beat that has it)"},
+        "dry_run": {"type": "string", "required": False, "description": "yes: say what would change, change nothing"},
+    },
+    produces=[],
+)
+def cut_in_screens(job: dict, ctx: Context) -> dict:
+    story = story_of(job)
+    args = job.get("args") or {}
+    if not marvin_api.query(ctx.creds, {"entries": story}, limit=1):
+        raise JobError(f"no story “{story}” in this workspace")
+    rec = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title"), "_row": e}  # noqa: E731
+    beats = [rec(e) for e in _all(ctx.creds, {"entry_type": "beat", "data": {"story": story}})]
+    undo, dry = _yes(args.get("undo")), _yes(args.get("dry_run"))
+    changes, said = cut_ins.moves(beats, undo)
+    if not dry:
+        for beat, data in changes:
+            _patch_entry(ctx, beat["_row"], data)
+    changed = [str(beat.get("number")) for beat, _ in changes]
+    head = (f"{'Would put' if dry else 'Put'} {len(changed)} cut-in{'s' if len(changed) != 1 else ''} back as beats of their own" if undo else f"{'Would make' if dry else 'Made'} {len(changed)} beat{'s' if len(changed) != 1 else ''} cut in over the narration") + (f": {', '.join(changed)}." if changed else ".")
+    if not undo and not changed and not said:
+        head += " The story has no screenshot or clip beats."
+    return {"result": {"story": story, "changed": changed, "undo": undo, "dry_run": dry}, "log": "\n".join([head, *said])}
 
 
 @job_kind(
