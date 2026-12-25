@@ -14,8 +14,8 @@ USER root
 # screenplain + reportlab: the screenplay (Fountain -> PDF in Courier 12, and HTML), pure Python so no browser is needed. pillow: stills.
 # ffmpeg, faster-whisper and av come with the Media image.
 RUN pip install --no-cache-dir screenplain==0.12.0 reportlab==5.1.0 "pillow>=10"
-# /models keeps the transcription model across restarts (mount a volume; the Media image made it); /out keeps full-quality renders (mount a folder).
-RUN mkdir -p /models /out && chown 1001 /models /out
+# /models keeps the transcription model across restarts (mount a volume; the base image made it); /out keeps full-quality renders (mount a folder).
+RUN mkdir /out && chown 1001 /out
 COPY render/storyrender ./storyrender
 COPY transcribe/storytranscribe ./storytranscribe
 

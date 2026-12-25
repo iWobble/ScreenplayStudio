@@ -30,7 +30,8 @@ docker exec -it desktop-runner bash              # a shell inside it
 ```
 
 - **Full-quality renders** are kept in `~/screenplay-studio-out` (the runner runs as your user so it can write there). Marvin gets a smaller 720x1280 copy by default, because its upload limit is 100 MB; `quality: full` uploads the 1080x1920 file when it fits.
-- **The transcription model** is downloaded the first time and kept in the `transcribe-models` volume.
+- **The transcription model** is downloaded the first time and kept in the `transcribe-models` volume (`/models`, the same folder in every worker image: the Media worker and the local voice worker use this volume too). While it downloads, the Workers page says `busy: downloading model`, so a first transcription is not mistaken for a worker that has gone offline.
+- **No Node in the image.** The base image has none, and no Marvin CLI: a job talks to Marvin with `marvin_api` (`import-voices` too).
 - **After changing the code**, rebuild with `docker/build.sh` and `docker compose up -d --force-recreate`. A running container keeps the code it was built with.
 - Needs a Marvin workspace with the package installed and a token pinned to that workspace.
 - **The image chain** (Media package design §6): `marvin-worker-base` → `marvin-media-worker:m<N>` (InnerOpen/marvin-media: ffmpeg,

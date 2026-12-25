@@ -76,7 +76,7 @@ def test_a_clip_replaced_before_or_while_it_is_heard_writes_nothing(tmp_path, mo
 
 def test_it_declares_what_it_takes_and_the_transcriber_offers_it():
     meta = META["transcribe-clip"]
-    assert meta["inputs"]["entry"]["type"] == "string" and meta["inputs"]["clip"]["required"] is False and "faster-whisper" in meta["needs"]
+    assert meta["inputs"]["entry"]["type"] == "string" and meta["inputs"]["clip"]["required"] is False and meta["needs"] == ["python:faster_whisper"]
     compose = (Path(__file__).resolve().parents[2] / "docker" / "compose.yml").read_text(encoding="utf-8")
     transcriber = re.search(r"desktop-transcriber.*?WORKER_KINDS:\s*(\S+)", compose, re.S).group(1).split(",")
     assert "transcribe-clip" in transcriber
