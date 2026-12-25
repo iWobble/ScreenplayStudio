@@ -137,9 +137,9 @@ def test_a_clip_whose_file_is_missing_or_unreadable_is_left_out_and_said(tmp_pat
     assert m.shots[0].clip is None and "Invalid data" in m.notes[0] and "plays without it" in m.notes[0]
 
 
-def test_the_full_frame_look_is_not_built_yet_so_it_plays_in_a_corner_and_says_so(tmp_path):
-    m = _load(tmp_path, {"look": "full"})
-    assert m.shots[0].clip.look == "pip" and "full-frame" in m.notes[0] and "b04" in m.notes[0]
+def test_the_full_frame_look_is_a_look_of_its_own_and_says_nothing(tmp_path):
+    m = _load(tmp_path, {"look": "full", "corner": "top-left", "shape": "square", "size": 0.4})
+    assert m.shots[0].clip.look == "full" and m.notes == []  # (corner, shape and size are the pip's and are ignored)
 
 
 # ── the plan ─────────────────────────────────────────────────────────────────
@@ -193,6 +193,28 @@ def test_the_shapes_differ_only_in_their_rounding():
     assert "-50)" in circle and "-18)" in rounded and "-0)" in square  # the corner radius: half the side, 0.18 of it, none
 
 
+PIP_GRAPH = (
+    "[1:v]setpts=PTS-STARTPTS,setpts=PTS-STARTPTS,fps=30,crop='min(iw,ih)':'min(iw,ih)',scale=100:100,setsar=1,pad=104:104:2:2:color=white,format=gbrp[clipv];"
+    "color=c=white:s=104x104:r=30:d=0.033333,format=gbrp[clipw];"
+    "color=c=black:s=104x104:r=30:d=0.033333,format=gray,geq=lum='255*clip(0.5-(hypot(max((abs(X+0.5-52)-0),0),max((abs(Y+0.5-52)-0),0))+min(max((abs(X+0.5-52)-0),(abs(Y+0.5-52)-0)),0)-50)/1,0,1)',format=gbrp[clipm];"
+    "[clipw][clipv][clipm]maskedmerge[clipf];"
+    "color=c=black:s=104x104:r=30:d=0.033333,format=gray,geq=lum='max(255*clip(0.5-(hypot(max((abs(X+0.5-52)-0),0),max((abs(Y+0.5-52)-0),0))+min(max((abs(X+0.5-52)-0),(abs(Y+0.5-52)-0)),0)-50)/1,0,1),0.85*255*clip(0.5-(hypot(max((abs(X+0.5-52)-0),0),max((abs(Y+0.5-52)-0),0))+min(max((abs(X+0.5-52)-0),(abs(Y+0.5-52)-0)),0)-52)/1.5,0,1))'[clipa];"
+    "[clipf]format=gbrap[clipg];[clipg][clipa]alphamerge,fade=t=out:st=1.750:d=0.250:alpha=1[clipp];"
+    "[v]format=rgba[clipb];[clipb][clipp]overlay=x=245:y=525:eof_action=pass:format=auto,format=yuv420p[vc]"
+)  # fmt: skip
+
+
+def test_a_pip_clip_renders_exactly_as_before():
+    assert clip.video_filter(_a_clip(), 1, SIZE, 30, 4.0, "[v]", "[vc]") == PIP_GRAPH  # the graph v240 made, character for character
+
+
+def test_the_full_filter_scales_the_clip_inside_the_frame_and_lays_it_centred_with_no_mask_border_or_fade():
+    graph = clip.video_filter(_a_clip(look="full", start=0.5, end=1.5, duration=1.0, corner="top-left", shape="square", size=0.5), 2, SIZE, 30, 4.0, "[v]", "[vc]")
+    assert graph.startswith("[2:v]setpts=PTS-STARTPTS,trim=start=0.5000:end=1.5000,setpts=PTS-STARTPTS,fps=30,scale=360:640:force_original_aspect_ratio=decrease:force_divisible_by=2")
+    assert "[v]format=rgba[clipb];[clipb][clipv]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:format=auto,format=yuv420p[vc]" in graph
+    assert not any(word in graph for word in ("geq", "maskedmerge", "crop", "pad=", "alphamerge", "fade=", "color="))
+
+
 # ── real renders ─────────────────────────────────────────────────────────────
 @needs_ffmpeg
 @pytest.mark.parametrize("corner", clip.CORNERS)
@@ -207,6 +229,41 @@ def test_the_clip_shows_in_its_corner_only_inside_its_circle_and_the_rest_of_the
         assert _near(middle, RED if other == corner else BLUE), (other, middle)
         assert _near(_px(frame, b.x + 4, b.y + 4), BLUE), other  # a corner of its square is outside the circle: the still
     assert _near(_px(frame, SIZE[0] // 2, SIZE[1] // 2), BLUE)
+
+
+def _wide_clip_file(path: Path, w: int, h: int, seconds: float = 1.0) -> Path:
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c=red:s={w}x{h}:r=30:d={seconds}", "-pix_fmt", "yuv420p", str(path)], check=True)
+    return path
+
+
+@needs_ffmpeg
+def test_a_full_clip_fills_the_frame_with_no_border_or_mask(tmp_path):
+    _wide_clip_file(tmp_path / "c.mp4", 90, 160)  # the frame's own shape
+    m = manifest.load(_project(tmp_path, {"video": "c.mp4", "look": "full", "audio": False}, hold=1.0), probe=ffmpeg.duration)
+    build.render(m, tmp_path / "out.mp4")
+    frame = _frame(tmp_path / "out.mp4", 0.5)
+    for x, y in ((2, 2), (SIZE[0] - 3, 2), (2, SIZE[1] - 3), (SIZE[0] - 3, SIZE[1] - 3), (SIZE[0] // 2, SIZE[1] // 2)):
+        assert _near(_px(frame, x, y), RED), (x, y)  # a pip would leave the still showing in three of these
+
+
+@needs_ffmpeg
+def test_a_full_clip_of_another_shape_is_fitted_inside_the_frame(tmp_path):
+    _wide_clip_file(tmp_path / "c.mp4", 160, 120)  # landscape on a vertical frame: 360 x 270 across the middle
+    m = manifest.load(_project(tmp_path, {"video": "c.mp4", "look": "full", "audio": False}, hold=1.0), probe=ffmpeg.duration)
+    build.render(m, tmp_path / "out.mp4")
+    frame = _frame(tmp_path / "out.mp4", 0.5)
+    assert _near(_px(frame, 2, SIZE[1] // 2), RED) and _near(_px(frame, SIZE[0] - 3, SIZE[1] // 2), RED)  # edge to edge across
+    assert _near(_px(frame, SIZE[0] // 2, 100), BLUE) and _near(_px(frame, SIZE[0] // 2, 540), BLUE)  # the still above and below: nothing is cropped away
+
+
+@needs_ffmpeg
+def test_a_full_clip_is_trimmed_and_gives_the_beat_its_length(tmp_path):
+    _wide_clip_file(tmp_path / "c.mp4", 90, 160, seconds=3.0)
+    m = manifest.load(_project(tmp_path, {"video": "c.mp4", "look": "full", "audio": False, "start": 0.5, "end": 2.0}, hold=0.0), probe=ffmpeg.duration)
+    assert m.shots[0].clip.duration == pytest.approx(1.5) and manifest.plan(m).duration == pytest.approx(1.5)
+    made = build.render(m, tmp_path / "out.mp4")
+    assert made["planned_seconds"] == pytest.approx(1.5)
+    assert _near(_px(_frame(tmp_path / "out.mp4", 1.0), 2, 2), RED)
 
 
 @needs_ffmpeg

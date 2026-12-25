@@ -782,7 +782,7 @@
                 "pip",
                 "full"
               ],
-              "helpText": "pip: in a corner over the picture. full: the clip fills the frame (not built yet: it plays as pip, and the render's log says so). Empty: pip.",
+              "helpText": "pip: in a corner over the picture. full: the clip is fitted inside the frame and fills it from edge to edge, with no border or mask, its corner, shape and size ignored (the beat's picture, or its plain card, shows in any bars). A Clip note in the Fountain sets full. Empty: pip.",
               "group": "Clip"
             },
             {
