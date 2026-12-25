@@ -8,6 +8,7 @@ only the first job after a new model is chosen waits for a download.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from marvin_worker.jobs import Context, JobError, job_kind
 # stream at all: the Media package's since P6 (mediajobs/transcribe.py, moved there unchanged), so one worker keeps ONE copy of a model for
 # these kinds and Media's media-transcribe. The names stay here (`jobs.load_model` is what a test replaces). How the model is run stays
 # Studio's own below: `transcribe` runs it without word times and `time-words`/`transcribe-clip` with them, as before.
+from mediajobs.recording import HEARD
 from mediajobs.transcribe import MODEL, has_sound, load_model
 
 from . import align, text
@@ -212,3 +214,104 @@ def transcribe_clip(job: dict, ctx: Context) -> dict:
         return {"result": {"skipped": True, "entry": slug, "summary": said}, "log": said}
     marvin_api.update_entry(ctx.creds, slug, {"clip_text": " ".join(w["word"] for w in words), "clip_words": words})
     return {"result": {"entry": slug, "clip": held, "words": len(words), "language": language}, "log": said + "."}
+
+
+# ── report-heard: what Media heard in a take, written onto the take ──────────────────────────────────────────────────────────────────────────
+OWN_FILE = ("uploaded", "recorded")  # a person's own take: `time-words` listens to it (with the written words as hotwords) and writes the same fields
+NOT_SPOKEN = re.compile(r"\[[^\]]*\]|\{[^}]*\}")  # a [tag] or a {speaker} in the words is read by the voice's setup, never said aloud
+
+
+def _data(row: dict) -> dict:
+    return dict(row.get("dataJson") or row.get("data") or {})
+
+
+def _entry(ctx: Context, slug: str) -> dict | None:
+    return next(iter(marvin_api.query(ctx.creds, {"entries": slug}, limit=1)), None)
+
+
+def _words_asked(ctx: Context, take: dict) -> str:
+    """What the take was asked to say, as one line without its tags: its own words (`spoken`), else its line's text, as `time-words` takes them."""
+    script = str(take.get("spoken") or "").strip()
+    if not script and take.get("line"):
+        script = str(_data(_entry(ctx, str(take["line"])) or {}).get("text") or "").strip()
+    return re.sub(r"\s+", " ", NOT_SPOKEN.sub(" ", script)).strip()
+
+
+def _words_of(recording: dict) -> tuple[list[dict], bool]:
+    """(the Recording's words as [{text, start, end}], whether they have times). Media keeps the words with their times on the Recording up to a
+    limit; past it only the plain text is there, which still gives what was heard and the match, but no pace."""
+    words = [w for w in recording.get("words") or [] if isinstance(w, dict) and str(w.get("text") or "").strip()]
+    if words:
+        return words, True
+    return [{"text": t, "start": 0.0, "end": 0.0} for t in str(recording.get("text") or "").split()], False
+
+
+def _what_was_heard(script: str, heard: list[dict], timed: bool, language: str) -> dict:
+    """The fields of a take: the words heard, the language, the pace (words a minute) and how much of the written words were said (percent)."""
+    report: dict = {"heard": " ".join(str(h["text"]).strip() for h in heard)}
+    if heard and language:
+        report["language"] = language
+    if heard and timed:
+        report["words_per_minute"] = align.words_per_minute(heard)
+    if script:
+        report["match"] = align.match_percent(script, heard)  # 0 when nothing was heard
+    return report
+
+
+@job_kind(
+    "report-heard",
+    description="Write what the Media package heard in a take onto the take: the words (heard), the language, the pace (words_per_minute) and how much of the line's written text the take says, in order (match, percent). Nothing is listened to: the words are the take's Recording's (its text and its words with their times), which Media's media-transcribe wrote; the match and the pace are worked out as time-words works them out. Given a Recording, every take that names it is written; given a take, that take. A take is left alone when its file is not the one the Recording heard, and a take someone uploaded or recorded is left to time-words",
+    inputs={
+        "recording": {"type": "string", "required": False, "description": "the Recording entry's slug: every take that names it in its `recording` field is written"},
+        "entry": {"type": "string", "required": False, "description": "or a take's slug: only that take is written, its Recording found from it"},
+    },
+    produces=[],
+    needs=[],
+)
+def report_heard(job: dict, ctx: Context) -> dict:
+    """A Recording heard by Media → its words, the match against the line and the pace on the takes that name it."""
+    args = (job.get("args") or {}) if isinstance(job.get("args"), dict) else {}
+    rec_slug, take_slug = str(args.get("recording") or "").strip(), str(args.get("entry") or "").strip()
+    if not rec_slug and not take_slug:
+        raise JobError("this kind of job needs args.recording or args.entry (a Recording's or a take's slug)")
+    only = None
+    if take_slug:
+        only = _entry(ctx, take_slug)
+        if only is None:
+            raise JobError(f"no take “{take_slug}”")
+        rec_slug = rec_slug or str(_data(only).get("recording") or "").strip()
+        if not rec_slug:
+            raise JobError(f"“{take_slug}” names no Recording yet: Media makes it once the take has its sound (switch on Screenplay: link a take's audio to its recording)")
+    recording = _entry(ctx, rec_slug)
+    if recording is None:
+        raise JobError(f"no Recording “{rec_slug}”")
+    rec = _data(recording)
+    if rec.get("status") not in HEARD:
+        said = f"{rec_slug} is not heard yet (it is {rec.get('status') or 'new'}): nothing written. It is written when Media has heard it"
+        return {"result": {"recording": rec_slug, "skipped": True, "summary": said}, "log": said + "."}
+    takes = [only] if only is not None else marvin_api.query(ctx.creds, {"entry_type": "take", "data": {"recording": rec_slug}}, limit=50)
+    written: list[str] = []
+    left_out: list[dict] = []
+    told: list[str] = []
+    for row in takes:
+        slug, take = str(row["slug"]), _data(row)
+        if take.get("source") in OWN_FILE:
+            left_out.append({"take": slug, "why": "its own file: time-words writes what it says"})
+            continue
+        if str(take.get("audio") or "") != str(rec.get("asset") or ""):
+            left_out.append({"take": slug, "why": "its file is not the one this Recording heard (it changed since)"})
+            continue
+        script = _words_asked(ctx, take)
+        heard, timed = _words_of(rec)
+        report = _what_was_heard(script, heard, timed, str(rec.get("language") or ""))
+        facts = [f"{report['words_per_minute']} words a minute"] if "words_per_minute" in report else []
+        facts += [f"{report['match']}% of the written words said"] if "match" in report else []
+        told.append(f"{slug}: " + (", ".join(facts) or "heard") if heard else f"{slug}: nothing was heard")
+        if changes := {k: v for k, v in report.items() if take.get(k) != v}:  # an unchanged write would still be an update for every workflow to weigh
+            marvin_api.update_entry(ctx.creds, slug, changes)
+            written.append(slug)
+    said = f"{len(takes)} take(s) name {rec_slug}: " + ("; ".join(told) if told else "none to write") + (f" ({len(left_out)} left alone)" if left_out else "")
+    if takes and not written and told:
+        said += ": they held it already"
+    ctx.note(said)
+    return {"result": {"recording": rec_slug, "takes": written, "left_out": left_out, "summary": said}, "log": said + "."}

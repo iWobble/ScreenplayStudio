@@ -2,7 +2,7 @@
 # hands to a worker. The chain (Media package design §6, P6): the generic Marvin worker (`marvin-worker-base`, from InnerOpen/marvin-worker)
 # -> the Media worker (`marvin-media-worker:mN`, from InnerOpen/marvin-media: ffmpeg, faster-whisper + av, and `mediajobs`, whose ffmpeg,
 # audio-measure, waveform, video-describe and model helpers Studio's code imports) -> this image, which adds the `storyrender` jobs (audio-cut,
-# script, filmstrip, import-voices, import-beats, render...) and the `storytranscribe` ones (transcribe, time-words, transcribe-clip). Which
+# script, filmstrip, import-voices, import-beats, render...) and the `storytranscribe` ones (transcribe, time-words, transcribe-clip, report-heard). Which
 # kinds a container offers is chosen at run time with WORKER_KINDS, so one image serves the light jobs and the heavy transcribing in separate
 # containers (see docker/compose.yml). The image is tagged with the package version it goes with.
 # Build with docker/build.sh (the build context is the repository root); MEDIA_VERSION names the Media image it builds on.
