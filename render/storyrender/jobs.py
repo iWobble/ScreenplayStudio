@@ -1767,6 +1767,10 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     filled = {k: meta[k] for k in credits if meta.get(k) and not str(story_data.get(k) or "").strip()}
     settings = {**fountain.story_settings(meta), **({"end_transition": fplan.end_transition} if fplan.end_transition else {})}  # the cards and transitions the script says: the same rule
     filled.update({k: v for k, v in settings.items() if not str(story_data.get(k) or "").strip()})
+    shape = str(meta.get("format") or "").strip().lower()
+    took_shape = shape in formats.SHAPES and not plan["have"]["beats"] and str(story_data.get("format") or "").strip().lower() in ("", formats.DEFAULT_SHAPE)
+    if took_shape:  # the first import only, and only where the person chose no shape (the form's own default is no choice): `Format: wide-16x9` on the title page
+        filled["format"] = shape
     if not str(story_data.get("setting") or "").strip() and "setting" not in filled and (setting := _setting_from(fplan)):
         filled["setting"] = setting  # nothing said where it is set: the first scene's synopsis, else its place; the person's own words replace it
     gaps = _story_gaps({**story_data, **filled})
@@ -1774,14 +1778,16 @@ def _import_beats(job: dict, ctx: Context) -> dict:
         note += "\n\nThe story still lacks: " + "; ".join(gaps) + "."
     if filled.get("setting") and not meta.get("setting"):
         note += f"\n\nSetting taken from the screenplay: “{filled['setting'][:160]}”."
+    if took_shape:
+        note += f"\n\nFormat taken from the title page: {shape} (the film's picture shape; change it in the story's Where it is going)."
     result["story_gaps"] = gaps
     log = summary + "\n\n" + ((report + "\n\n" + note) if report else note)
     if revision_slug:  # a check says what it found and leaves the story as it is
         return {"result": result, "log": log}
     fill_in: dict = {}  # what the import gives the story only where it is still empty
     if not dry:
-        fill_in.update(filled)
-        other = "\n".join(f"{k}: {v}" for k, v in meta.items() if k not in ("title", *credits, *fountain.SETTING_KEYS))
+        fill_in.update({k: v for k, v in filled.items() if k != "format"})
+        other = "\n".join(f"{k}: {v}" for k, v in meta.items() if k not in ("title", *credits, *fountain.SETTING_KEYS, *(("format",) if took_shape else ())))
         if other:
             fill_in["title_page_other"] = other
         if any(t == "sound" and r[0] == f"{story}-score" for t, r in extra):
@@ -1807,7 +1813,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     try:
         if not dry and "music" not in fill_in and _score_waiting(ctx, story, story_data):
             fill_in["music"] = f"{story}-score"
-        _save_story(ctx, story_row, {"split_plan": split_plan}, fill_in, entry)  # onto the story as it is now: what a person changed while this ran is kept
+        _save_story(ctx, story_row, {"split_plan": split_plan, **({"format": shape} if took_shape and not dry else {})}, fill_in, entry)  # (the shape is put, not filled: the form's default is there already)  # onto the story as it is now: what a person changed while this ran is kept
     except marvin_api.MarvinUnreachable as e:
         raise _LostConnection(wrote, e) from e
     return {"result": result, "log": log}

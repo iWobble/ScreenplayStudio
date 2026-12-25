@@ -251,6 +251,25 @@ def _placed(end: list[str], text: object, lines: list[dict]) -> tuple[list[str],
     return head, [take([n for part in _carried(t).values() for n in part]) for t in texts], pool
 
 
+_OTHER_ENTRY = re.compile(r"([a-z][a-z0-9_]*): (.*)")
+
+
+def _other_entries(sd: dict) -> list[str]:
+    """The title page entries the import kept in `title_page_other` (`staging_rules: …`, `format: Short Screenplay`) written as title page entries
+    again, a value of several lines continuing on lines indented by four spaces. A `Format:` the story's own format already says is not written twice."""
+    out: list[str] = []
+    skipping = False
+    for ln in str(sd.get("title_page_other") or "").split("\n"):
+        m = _OTHER_ENTRY.fullmatch(ln)
+        if m:
+            skipping = m.group(1) == "format" and bool(_clean(sd.get("format")))
+            if not skipping:
+                out.append(f"{m.group(1).replace('_', ' ').capitalize()}: {m.group(2)}")
+        elif ln.strip() and not skipping and out:
+            out.append(f"    {ln.strip()}")
+    return out
+
+
 def _heading_line(heading: str, tag: str, scene: dict, when: str = "") -> str:
     """A scene's heading line: `INT. CAPTAIN'S CABIN #2#` when the scene says whether it is inside or outside (its Inside or outside field: the
     other way from what the import reads), else a forced heading (`.CAPTAIN'S CABIN #2#`) as before."""
@@ -418,6 +437,7 @@ def fountain_complete(records: dict) -> str:
     if seconds:
         out.append(f"Length: about {seconds}")
     out += _setting_lines(sd)
+    out += _other_entries(sd)  # the title page's own keys the import had no field for, as they were (v241)
     out.append("")
     front = _carried(sd.get("fountain_front"))  # the writer's notes under the title page ([[Production: …]], [[Continuity: …]]), as written
     if any(front.values()):
