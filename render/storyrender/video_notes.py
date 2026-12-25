@@ -85,6 +85,68 @@ def note_of(words: str) -> "dict | None":
     return screen_of(words) or clip_of(words)
 
 
+# --- Terminal notes (read from the text, in no field) -------------------------------------------------------------------------------------
+# `[[Terminal: oc get pods | +4s | mutates | save: pods | expect: every pod Running]]` is a command typed on cue. The import keeps it as text in the
+# `fountain` of the beat and the line it stands in, and nothing is made from it yet, so the capture list, the readiness check and a draft's card read it
+# from there: what to run, the name its output is saved as, what it should show, and whether it changes anything.
+
+_TERMINAL = re.compile(r"terminal\s*:\s*(.*)", re.I | re.S)
+_OFFSET = re.compile(r"[+-]\s*\d+(?:\.\d+)?\s*s?", re.I)  # `+4s`, `-1.2s`, `+0`: when it is typed, which the capture does not need
+_TERMINAL_PART = re.compile(r"(save|expect|note)\s*:\s*(.*)", re.I | re.S)
+_NOTES = re.compile(r"\[\[(.*?)\]\]", re.S)
+
+
+def terminal_of(words: str) -> "dict | None":
+    """A `[[Terminal: …]]` note's words (without the brackets) as {command, save, expect, note, mutates, derived}; None when it is not one that names a command."""
+    m = _TERMINAL.fullmatch(words.strip())
+    if not m:
+        return None
+    parts = split(m.group(1))
+    command = parts[0] if parts else ""
+    if not command or _OFFSET.fullmatch(command) or _TERMINAL_PART.fullmatch(command):
+        return None
+    note: dict = {"command": command, "save": "", "expect": "", "note": "", "mutates": False, "derived": False}
+    for part in parts[1:]:
+        if keyed := _TERMINAL_PART.fullmatch(part):
+            note[keyed.group(1).lower()] = keyed.group(2).strip()
+        elif part.lower() in ("mutates", "derived"):
+            note[part.lower()] = True
+    return note
+
+
+def terminals_in(text: str) -> list[dict]:
+    """The Terminal notes in a piece of the Fountain, in the order written."""
+    return [note for words in _NOTES.findall(str(text or "")) if (note := terminal_of(words))]
+
+
+def terminals_of(beat: dict, lines: "list[dict] | tuple" = ()) -> list[dict]:
+    """The Terminal notes of a beat: those in its own text (which holds its lines' notes too) and any a line holds that the beat's text does not (a
+    beat made before it kept its own text). A note is listed once. `lines` are the lines' data."""
+    found = terminals_in(beat.get("fountain") or "")
+    for line in lines:
+        for note in terminals_in(line.get("fountain") or ""):
+            if note not in found:
+                found.append(note)
+    return found
+
+
+def terminal_words(note: dict) -> str:
+    """What to capture for a Terminal note, in a sentence: the command, what it should show, and a warning when it changes something."""
+    out = f"Run “{note['command']}”."
+    if note["expect"]:
+        out += f" It should show: {note['expect'].rstrip('.')}."
+    if note["mutates"]:
+        out += " It changes something (mutates): run it only where that is safe."
+    return out
+
+
+def terminal_card(notes: list[dict]) -> tuple[str, str, str]:
+    """What a draft's card shows for a beat that waits for a console output: its name (the names to save as), the words (what each command should
+    show) and the files to save them as, one text file for each name."""
+    saves = list(dict.fromkeys(n["save"] for n in notes if n["save"]))
+    return ", ".join(saves) or "console output", " ".join(terminal_words(n) for n in notes), ", ".join(f"{name}.txt" for name in saves) or "a text file (the note gives no name)"
+
+
 # --- where a note stands ------------------------------------------------------------------------------------------------------------------
 
 

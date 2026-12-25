@@ -89,3 +89,39 @@ def test_a_captured_screen_plays_its_still_and_no_card(marvin, tmp_path, monkeyp
     has = {**SCREEN, "dataJson": {**SCREEN["dataJson"], "still": "asset-1"}}
     result, shots = _pull_with(marvin, tmp_path, [has], placeholders=True)
     assert shots["b04"]["still"].startswith("stills/b04") and "capture" not in shots["b04"]["still"] and "04" not in result["placeholders"]
+
+
+# --- a console output that is not captured yet: a beat with Terminal notes ------------------------------------------------------------------------
+
+TERMINAL = {"slug": f"{S}-beat-06", "dataJson": {"story": S, "number": "06", "fountain": "INT. LAB - DAY\n\n[[Terminal: pump status | +1s | save: pump-status | expect: the word READY]]\n\n[[Terminal: gauge read | mutates | save: gauge-read]]\n"}}
+
+
+def test_a_terminal_beat_with_no_still_gets_a_card_that_names_each_command_and_file_a_beat_with_a_picture_gets_none(marvin, tmp_path, monkeypatch):
+    drawn = []
+
+    def card(name, kind, words, path, size=cards.SIZE, saved=""):
+        drawn.append((name, kind, words, saved))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+        return path
+
+    monkeypatch.setattr(cards, "make_capture_card", card)
+    result, shots = _pull_with(marvin, tmp_path, [TERMINAL], placeholders=True)
+    assert drawn == [("pump-status, gauge-read", "terminal", "Run “pump status”. It should show: the word READY. Run “gauge read”. It changes something (mutates): run it only where that is safe.", "pump-status.txt, gauge-read.txt")]
+    assert shots["b06"]["still"] == "stills/b06-capture.png" and "06" in result["placeholders"]
+    drawn.clear()
+    with_still = {**TERMINAL, "dataJson": {**TERMINAL["dataJson"], "still": "asset-1"}}
+    _pull_with(marvin, tmp_path / "again", [with_still], placeholders=True)
+    assert not [d for d in drawn if d[1] == "terminal"]  # its picture is there
+    drawn.clear()
+    result, shots = _pull_with(marvin, tmp_path / "full", [TERMINAL], placeholders=False)
+    assert not drawn and "still" not in shots.get("b06", {})  # a full render still insists on a picture (a beat with nothing at all is skipped)
+
+
+def test_the_card_for_a_console_output_says_what_it_waits_for_and_each_file_to_save(tmp_path):
+    pytest.importorskip("PIL")
+    path = cards.make_capture_card("pump-status, gauge-read", "terminal", "Run “pump status”.", tmp_path / "card.png", (360, 640), saved="pump-status.txt, gauge-read.txt")
+    from PIL import Image
+
+    assert Image.open(path).size == (360, 640) and cards.CAPTURE_HEAD["terminal"] == "CONSOLE OUTPUT NEEDED"
+    assert cards.make_capture_card("x", "terminal", "", tmp_path / "plain.png", (360, 640)).is_file()  # the name alone makes the file name

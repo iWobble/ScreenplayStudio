@@ -158,11 +158,23 @@ def without_delivery(picture: object) -> str:
     return str(picture or "").split(" Delivery:", 1)[0].rstrip() if picture not in (None, "") else ("" if picture is None else picture)
 
 
+def _same_picture(stored: object, wanted: object) -> bool:
+    """Whether a beat's stored picture is the sheet's. A beat that began with speech after a note (a Pic note, a page break) had its place heading as
+    written (`INT. LAB - DAY`) before it was put in words like the scene's first picture (`Interior: Lab, day`): the same place is not a change."""
+    from . import fountain  # (fountain reads this module: imported where used)
+
+    stored, wanted = str(stored or ""), str(wanted or "")
+    if stored == wanted:
+        return True
+    lead = "(continued) " if stored.startswith("(continued) ") and wanted.startswith("(continued) ") else ""  # (a beat cut off a long one is named by the picture it continues)
+    return fountain.heading_words(stored[len(lead) :]) == wanted[len(lead) :]
+
+
 def _refresh(plan: dict, slug: str, record: dict, title: str, data: dict, worked_on) -> None:
     """An existing record, when refreshing: bring it in line with the sheet if nothing has been made from it, otherwise keep it and say why."""
     current = record.get("dataJson") or {}
     same = lambda a, b: (a if a not in (None, "") else "") == (b if b not in (None, "") else "")  # noqa: E731  nothing and an empty text are the same
-    changed = {k: v for k, v in data.items() if k != "status" and not same(without_delivery(current.get(k)) if k == "picture" else current.get(k), v)}  # (a picture made before v213 ends with its Delivery note)
+    changed = {k: v for k, v in data.items() if k != "status" and not (_same_picture(without_delivery(current.get(k)), v) if k == "picture" else same(current.get(k), v))}  # (a picture made before v213 ends with its Delivery note)
     title_differs = bool(record.get("title")) and record.get("title") != title
     if not changed and not title_differs:
         plan["same"] += 1

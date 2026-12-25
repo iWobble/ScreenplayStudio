@@ -214,3 +214,38 @@ def test_the_copy_for_marvin_keeps_the_films_own_shape(tmp_path, size, expected)
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc=s={size}:d=0.2", "-vf", jobs.PREVIEW_SCALE, "-frames:v", "1", str(out)], check=True)
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)], capture_output=True, text=True, check=True)
     assert probe.stdout.strip() == expected
+
+
+@needs_ffmpeg
+def test_a_full_render_with_several_beats_that_have_no_still_names_them_all_in_plain_words_and_shows_no_traceback(tmp_path, monkeypatch):
+    Marvin(tmp_path, monkeypatch)
+    (tmp_path / "gaps.json").write_text(json.dumps({"shots": [{"id": f"b0{n}", "hold": 4} for n in range(1, 6)] + [{"id": "b06a", "hold": 4}]}))
+    monkeypatch.setattr(jobs.marvin_pull, "pull", lambda *a, **k: {"manifest": str(tmp_path / "gaps.json"), "shots": 6, "lines": 0, "not_recorded": [], "placeholders": []})
+    with pytest.raises(JobError) as raised:
+        jobs.render_video({"job": "render-1", "args": {"story": "s"}}, _ctx(tmp_path))
+    said = str(raised.value)
+    assert said.startswith("A full render needs a picture on every beat, and 6 beats have none yet: 01, 02, 03, 04, 05, 06a.")
+    assert "render a draft" in said and "capture list" in said and "Traceback" not in said and "ManifestError" not in said and "b01" not in said
+    (tmp_path / "gaps.json").write_text(json.dumps({"shots": [{"id": f"b{n:02d}", "hold": 4} for n in range(1, 10)]}))
+    with pytest.raises(JobError) as many:
+        jobs.render_video({"job": "render-1", "args": {"story": "s"}}, _ctx(tmp_path))
+    assert "9 beats have none yet: 01, 02, 03, 04, 05, 06 and 3 more." in str(many.value)
+    (tmp_path / "gaps.json").write_text(json.dumps({"shots": [{"id": "b04", "hold": 4}]}))
+    with pytest.raises(JobError, match="1 beat has none yet: 04. Make it "):
+        jobs.render_video({"job": "render-1", "args": {"story": "s"}}, _ctx(tmp_path))
+
+
+@needs_ffmpeg
+def test_a_problem_a_person_can_fix_in_the_pull_or_the_manifest_is_the_jobs_message_not_a_traceback(tmp_path, monkeypatch):
+    Marvin(tmp_path, monkeypatch)
+
+    def refuse(*a, **k):
+        raise jobs.marvin_pull.PullError("“s” has no recorded lines yet: record some with the screenplay-record-lines workflow")
+
+    monkeypatch.setattr(jobs.marvin_pull, "pull", refuse)
+    with pytest.raises(JobError, match="has no recorded lines yet"):
+        jobs.render_video({"job": "render-1", "args": {"story": "s"}}, _ctx(tmp_path))
+    (tmp_path / "bad.json").write_text(json.dumps({"shots": [{"id": "b01", "still": "missing.png", "hold": 4}]}))
+    monkeypatch.setattr(jobs.marvin_pull, "pull", lambda *a, **k: {"manifest": str(tmp_path / "bad.json"), "shots": 1, "lines": 0, "not_recorded": [], "placeholders": []})
+    with pytest.raises(JobError, match="no such file missing.png"):  # any other manifest mistake is said the same way
+        jobs.render_video({"job": "render-1", "args": {"story": "s"}}, _ctx(tmp_path))

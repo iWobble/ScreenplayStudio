@@ -592,7 +592,7 @@ def fountain_complete(records: dict) -> str:
             words, inline = _speech(ld)
             here = [c for c in cue_rows.get(beat.get("slug", ""), []) if isinstance(c, dict) and c.get("line") == line.get("slug")]
             out.append(_with_cues(words, [c for c in here if not c.get("after")], sounds, by_slug))
-            extra = [x for x in (None if inline else _say("Delivery", ld.get("delivery_text")), _say("Voice", ld.get("voice")), _say("Note", ld.get("take_notes"))) if x]
+            extra = [x for x in (None if inline else _say("Delivery", ld.get("delivery_text")), _say("Voice", ld.get("voice"))) if x]  # (the line's take notes are about the take, not the script: they stay on the record)
             out += ([f"[[{' '.join(extra)}]]"] if extra else []) + [""]
             notes = [*(video_notes.sound_words(_clean(_data(sounds.get(str(c.get("sound")), {})).get("prompt")) or _clean(sounds.get(str(c.get("sound")), {}).get("title")) or str(c.get("sound")), c, nudge=float(c.get("nudge") or 0)) for c in here if c.get("after") and c.get("sound")), *notes]  # a Sound note after its line (v242)
             if notes:

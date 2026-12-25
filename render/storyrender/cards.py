@@ -200,14 +200,16 @@ def make_info(card: dict, path: Path, size: tuple[int, int] = SIZE, icon: Path |
 
 
 CAPTURE_BACKGROUND = (31, 36, 48)
-CAPTURE_HEAD = {"screen": "SCREENSHOT NEEDED", "clip": "CLIP NEEDED"}
+CAPTURE_HEAD = {"screen": "SCREENSHOT NEEDED", "clip": "CLIP NEEDED", "terminal": "CONSOLE OUTPUT NEEDED"}
 CAPTURE_WORDS = 600  # what to capture is a sentence or two: more is cut, with an ellipsis, so the card stays a card
 
 
-def make_capture_card(name: str, kind: str, words: str, path: Path, size: tuple[int, int] = SIZE) -> Path:
-    """The labelled card a draft shows for a beat whose screenshot (`kind` "screen") or clip ("clip") has not been captured yet: a dark card with
-    SCREENSHOT NEEDED (or CLIP NEEDED), the name, what to capture as written, and the file name to save it as. Drawn with Pillow, so a quote, a
-    colon or a percent sign in the words is only a character (nothing is escaped for ffmpeg)."""
+def make_capture_card(name: str, kind: str, words: str, path: Path, size: tuple[int, int] = SIZE, saved: str = "") -> Path:
+    """The labelled card a draft shows for a beat whose screenshot (`kind` "screen"), clip ("clip") or console output ("terminal": what its Terminal
+    notes run, see `video_notes.terminal_card`) has not been captured yet: a dark card with SCREENSHOT NEEDED (or CLIP NEEDED, CONSOLE OUTPUT
+    NEEDED), the name, what to capture as written, and the file name to save it as. Drawn with Pillow, so a quote, a colon or a percent sign in the
+    words is only a character (nothing is escaped for ffmpeg). `saved` is what the last line says to save it as, when it is not just the name and its
+    ending (a terminal beat may wait for several outputs)."""
     from PIL import Image, ImageDraw
 
     width, height = size
@@ -215,7 +217,7 @@ def make_capture_card(name: str, kind: str, words: str, path: Path, size: tuple[
     draw = ImageDraw.Draw(image)
     unit = min(width, height * 9 / 16)  # type is sized against the narrow side, as the info card's is
     box = round(min(width * 0.84, unit * 0.92))
-    saved = f"{name}.png" if kind == "screen" else f"{name}.webm (or .mp4)"
+    saved = saved or ({"screen": f"{name}.png", "terminal": f"{name}.txt"}.get(kind, f"{name}.webm (or .mp4)"))
     said = " ".join(str(words or "").split())
     if len(said) > CAPTURE_WORDS:
         said = said[: CAPTURE_WORDS - 1].rstrip() + "…"

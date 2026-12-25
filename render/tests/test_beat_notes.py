@@ -133,7 +133,7 @@ def test_a_beat_whose_picture_is_only_its_heading_writes_no_action_and_comes_bac
     run(ctx)
     records = _made(fake)
     pictures = [b["dataJson"].get("picture") for b in records["beats"]]
-    assert pictures[0].startswith("Exterior: Interstellar Space - 2302") and pictures[1].startswith("EXT. INTERSTELLAR SPACE - 2302")  # as the import makes them
+    assert pictures[0].startswith("Exterior: Interstellar Space - 2302") and pictures[1].startswith("Exterior: Interstellar Space - 2302")  # as the import makes them: the heading in words for every beat of the place, not the first alone
     text = script.fountain_complete(records)
     actions = [ln for ln in text.split("\n") if ln and not ln.startswith(("[[", "EXT.", "INT.", "NARRATOR", ">", "===", "Title:", "Credit:", "Author:", "("))]
     assert sorted(actions) == sorted(["A white flash swallows the stars.", "Three ships left the old sun behind.", "The first carried the seed vaults.", "Nobody was at the helm."])

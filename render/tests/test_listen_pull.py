@@ -352,3 +352,16 @@ def test_a_beat_lasts_its_speech_with_the_silences_or_its_hold_when_that_is_long
     assert _timed(2.0, 2.5).shots[0].duration == pytest.approx(speech)  # a hold shorter than the speech changes nothing
     assert _timed(8.0, 2.5).shots[0].duration == pytest.approx(8.0)  # a longer one is the least the beat lasts
     assert _timed(8.0, 2.5, 1.0).shots[0].duration == pytest.approx(8.0)  # with two lines too
+
+
+def test_every_shot_with_no_still_is_named_at_once_not_the_first_alone(tmp_path):
+    (tmp_path / "m.json").write_text(json.dumps({"shots": [{"id": f"b0{n}", "hold": 4} for n in range(1, 9)]}))
+    with pytest.raises(manifest.MissingStills) as raised:
+        manifest.load(tmp_path / "m.json", probe=ffmpeg.duration)
+    assert raised.value.ids == [f"b0{n}" for n in range(1, 9)] and isinstance(raised.value, manifest.ManifestError)
+    assert str(raised.value) == "shots b01, b02, b03, b04, b05, b06 and 2 more: no still (make one for each of those beats, or render a draft, which shows a plain card in its place)"
+    (tmp_path / "one.json").write_text(json.dumps({"shots": [{"id": "b01", "hold": 4}]}))
+    with pytest.raises(manifest.ManifestError) as one:
+        manifest.load(tmp_path / "one.json", probe=ffmpeg.duration)
+    assert str(one.value) == "shot b01: no still (make one for that beat, or render a draft, which shows a plain card in its place)"  # as it always said
+    manifest.load(tmp_path / "m.json", probe=ffmpeg.duration, need_stills=False)  # a listen needs none

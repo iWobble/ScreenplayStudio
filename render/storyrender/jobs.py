@@ -1091,12 +1091,15 @@ def _says_why_it_failed(handler):
     return run
 
 
-def _save_story(ctx: Context, story_row: dict, put: dict, fill: "dict | None" = None, log_line: str = "") -> None:
+def _save_story(ctx: Context, story_row: dict, put: dict, fill: "dict | None" = None, log_line: str = "", title: str = "") -> None:
     """Write a job's own fields to its story, onto the story as it is now and not as it was when the job began: a long job (an import of a
     feature takes minutes) would otherwise put back everything a person changed meanwhile. `put` is written as it is; `fill` only where the
-    story is still empty (a field a person filled in meanwhile is theirs); `log_line` is added to the story's `sheet_log`."""
+    story is still empty (a field a person filled in meanwhile is theirs); `log_line` is added to the story's `sheet_log`; `title` becomes the
+    story's title only while that is still empty or a placeholder (see `fountain.title_from_page`)."""
     rows = marvin_api.query(ctx.creds, {"entries": story_row.get("id") or story_row.get("slug")}, limit=1)
     row = rows[0] if rows else story_row
+    if title and fountain.title_from_page(row.get("title"), str(row.get("slug") or ""), {"title": title}) == title:
+        row = {**row, "title": title}
     data = dict(row.get("dataJson") or {})
     data.update({k: v for k, v in (fill or {}).items() if not str(data.get(k) or "").strip()})
     data.update(put)
@@ -1237,7 +1240,7 @@ def _plan_of(args: dict) -> dict | None:
 
 @job_kind(
     "check-ready",
-    description="Say whether a story is ready to have pictures and voices made, and change nothing but the story's Readiness note: what stops a picture or a recording (no World, no actor, no voice, a voice ElevenLabs has no id for) and what is worth a look (no costume, no set dressing, sounds with no length). It makes no picture, calls no AI and spends nothing",
+    description="Say whether a story is ready to have pictures and voices made, and change nothing but the story's Readiness note: what stops a picture or a recording (no World, no actor, no voice, an ElevenLabs voice with no id, a local voice that is not ready) and what is worth a look (no costume, no set dressing, sounds with no length: asked only of the beats the AI will draw, not of screens, clips and terminal beats). It makes no picture, calls no AI and spends nothing",
     inputs={
         "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
         "plan_tier": {"type": "string", "required": False, "description": "the ElevenLabs plan (from its free usage lookup): with plan_characters_left, the check says whether the lines still to record fit"},
@@ -1276,7 +1279,7 @@ def check_ready(job: dict, ctx: Context) -> dict:
 
 @job_kind(
     "capture-list",
-    description="List the screenshots and clips a story needs (the beats that name one with a Screen or Clip note) as a table in the story's Capture list: the beat, the name to save it as, what to capture, where it falls on the film when the lines are recorded, and whether it is there. A file already in the library under the name `<story>-<name>` (else `<name>`) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Nothing is drawn or spent.",
+    description="List the screenshots, clips and console outputs a story needs (the beats that name one with a Screen, Clip or Terminal note) as a table in the story's Capture list: the beat, the name to save it as, what to capture (for a console output the command, what it should show and whether it changes anything), where it falls on the film when the lines are recorded, and whether it is there. A screenshot or clip already in the library under the name `<story>-<name>` (else `<name>`) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Nothing is drawn or spent.",
     inputs={
         "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
         "link": {"type": "string", "required": False, "description": "no: only list, link nothing. Anything else (the default) puts a file of the right name into the beat that needs it"},
@@ -1299,7 +1302,7 @@ def capture_list(job: dict, ctx: Context) -> dict:
     linked, ambiguous, log = 0, [], []
     if str(args.get("link") or "yes").strip().lower() not in ("no", "false", "0") and not _yes(args.get("dry_run")):
         for found in capture.rows(beats, held, story_row.get("dataJson") or {}):
-            if found["have"]:
+            if found["have"] or found["kind"] == "terminal":  # (a console output is listed, not linked: nothing reads a file for it)
                 continue
             kind, name = found["kind"], found["name"]
             how, asset = capture.find_asset(ctx.creds, story, kind, name)
@@ -1542,6 +1545,10 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     fplan = fountain.cut(fountain.parse(screenplay, lines=True), chapter_pages=pages, text=screenplay, speakers=speakers)
     if not fplan.chapters:
         raise JobError(fplan.warnings[0])
+    meta = fountain.title_page(screenplay)
+    page_title = fountain.title_from_page(story_row.get("title"), story, meta)  # a story with no title of its own (or only its slug) is called what its title page says
+    if page_title:
+        story_row = {**story_row, "title": page_title}  # (what is made below, the score's name, reads it)
     if fplan.single:
         parts = None  # one chapter is the whole story: there is nothing to pick between
     elif parts is not None and (absent := sorted(parts - {c.number for c in fplan.chapters})):
@@ -1604,8 +1611,8 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     fountain.attach_source(plan, fplan, story)  # every beat and line made holds its own piece of the text, and the transition written before it
     video_notes.attach(plan, fplan, story_data)  # and the screenshot or clip its Screen or Clip note names (v241), its Pause, At and Fit notes (v242)
     chapter_summaries = {c.number: c.summary for c in fplan.chapters if c.summary}
-    slices = None if fplan.single else fountain.chapter_texts(screenplay, fplan)
-    if slices is None and not fplan.single:
+    slices = fountain.chapter_texts(screenplay, fplan) if fplan.has_chapters else None
+    if slices is None and fplan.has_chapters:
         ctx.note("could not match the Fountain text to its chapters one for one, so no chapter holds its own text: the story's Fountain stays whole")
     wanted = {n: t for n, t in (slices or {}).items() if parts is None or n in parts}
     extras = {n: {k: v for k, v in (("fountain", wanted.get(n)), ("summary", chapter_summaries.get(n))) if v} for n in {*wanted, *chapter_summaries} if parts is None or n in parts}
@@ -1769,7 +1776,6 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     if dry:  # a preview names what it would make, never what it made
         result = {(k[: -len("_made")] + "_to_make" if k.endswith("_made") else k): v for k, v in result.items()}
     result = {"summary": summary, **result}
-    meta = fountain.title_page(screenplay)
     credits = ("credit", "author", "source", "draft_date", "contact", "copyright", "setting", "premise")  # the title page is the story's credits; a field already filled in is the person's and is kept
     filled = {k: meta[k] for k in credits if meta.get(k) and not str(story_data.get(k) or "").strip()}
     settings = {**fountain.story_settings(meta), **({"end_transition": fplan.end_transition} if fplan.end_transition else {})}  # the cards and transitions the script says: the same rule
@@ -1787,6 +1793,8 @@ def _import_beats(job: dict, ctx: Context) -> dict:
         note += f"\n\nSetting taken from the screenplay: “{filled['setting'][:160]}”."
     if took_shape:
         note += f"\n\nFormat taken from the title page: {shape} (the film's picture shape; change it in the story's Where it is going)."
+    if page_title:
+        note += f"\n\nTitle taken from the title page: “{page_title}”."
     result["story_gaps"] = gaps
     log = summary + "\n\n" + ((report + "\n\n" + note) if report else note)
     if revision_slug:  # a check says what it found and leaves the story as it is
@@ -1820,7 +1828,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     try:
         if not dry and "music" not in fill_in and _score_waiting(ctx, story, story_data):
             fill_in["music"] = f"{story}-score"
-        _save_story(ctx, story_row, {"split_plan": split_plan, **({"format": shape} if took_shape and not dry else {})}, fill_in, entry)  # (the shape is put, not filled: the form's default is there already)  # onto the story as it is now: what a person changed while this ran is kept
+        _save_story(ctx, story_row, {"split_plan": split_plan, **({"format": shape} if took_shape and not dry else {})}, fill_in, entry, title="" if dry else page_title)  # (the shape is put, not filled: the form's default is there already)  # onto the story as it is now: what a person changed while this ran is kept
     except marvin_api.MarvinUnreachable as e:
         raise _LostConnection(wrote, e) from e
     return {"result": result, "log": log}
@@ -1905,6 +1913,18 @@ def _keep_subtitles(ctx: Context, story: str, name: str, title: str, text: str) 
         ctx.note(f"could not keep the subtitle file ({e})")
 
 
+def _no_stills(shots: list[str]) -> str:
+    """A full render's refusal in plain words: every beat that has no picture (a shot is `b` and the beat's number), named once, with what to do."""
+    beats = [i[1:] if re.fullmatch(r"b\d\S*", i) else i for i in shots]
+    shown = ", ".join(beats[: manifest.MissingStills.SHOWN]) + (f" and {len(beats) - manifest.MissingStills.SHOWN} more" if len(beats) > manifest.MissingStills.SHOWN else "")
+    many = len(beats) != 1
+    return (
+        f"A full render needs a picture on every beat, and {len(beats)} beat{'s have' if many else ' has'} none yet: {shown}. "
+        f"Make {'them' if many else 'it'} (a beat that waits for a screenshot, a clip or a console output needs its file: the capture list names each), "
+        "or render a draft, which shows a plain card in place of a missing picture."
+    )
+
+
 @job_kind(
     "render",
     description="Make a story's video from its approved stills and recorded lines (1080x1920, captions burned in) and keep it on the story as `video`. By default a smaller copy (720 on the short side, in the film's own shape) goes to Marvin (its upload limit is 100 MB) and the full-quality file is kept in the worker's output folder; `approve_beats` first marks every beat of the story approved, which is what approving the filmstrip means",
@@ -1930,11 +1950,19 @@ def render_video(job: dict, ctx: Context) -> dict:
         ctx.note(f"marked {marked} beats approved")
     quality = str(args.get("quality") or "preview").strip().lower()
     draft = quality == "draft" or bool(only)  # a quick look: fast encode, a smaller copy, no full-quality file kept (some beats are always one)
-    pulled = marvin_pull.pull(story, ctx.work / "story", creds=ctx.creds, **({"beats": only} if only else {}), **({"placeholders": True} if draft else {}))
+    try:  # what a person can fix (no recorded lines, a beat with no still) is said in the job's message, not as a traceback
+        pulled = marvin_pull.pull(story, ctx.work / "story", creds=ctx.creds, **({"beats": only} if only else {}), **({"placeholders": True} if draft else {}))
+    except marvin_pull.PullError as e:
+        raise JobError(str(e)) from e
     ctx.note(f"pulled {pulled['shots']} shots, {pulled['lines']} recorded lines")
     if pulled.get("placeholders"):
         ctx.note(f"no still yet for beat {', '.join(pulled['placeholders'])}: a plain card stands in for it in this draft")
-    m = manifest.load(Path(pulled["manifest"]), probe=ffmpeg.duration)
+    try:
+        m = manifest.load(Path(pulled["manifest"]), probe=ffmpeg.duration)
+    except manifest.MissingStills as e:
+        raise JobError(_no_stills(e.ids)) from e
+    except manifest.ManifestError as e:
+        raise JobError(str(e)) from e
     for note in [*pulled.get("notes", []), *m.notes]:  # what was left out and why (a beat's clip that could not be read)
         ctx.note(note)
     _note_overlaps(ctx, m)

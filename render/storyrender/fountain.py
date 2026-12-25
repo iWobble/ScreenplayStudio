@@ -701,7 +701,7 @@ class Plan:
     speakers: dict[str, str]
     warnings: list[str]
     source: dict
-    single: bool
+    single: bool  # one chapter: its beats are numbered plainly (01, 02…)
     front: str = ""  # what is written before the first beat, as written: the title page, and anything the story does not make a beat of
     characters: list = field(default_factory=list)  # who the screenplay introduces (see `characters`)
     places: dict = field(default_factory=dict)  # place slug -> the place the scene headings name (see `places_of`)
@@ -709,6 +709,13 @@ class Plan:
     renumber: dict = field(default_factory=dict)  # (chapter number, position) -> the number a beat keeps in a revision (see `align`)
     end_transition: str = ""  # `fade` when the transition written after the last beat (FADE OUT.) fades the film out; no beat follows it, so it is the story's
     end_transition_text: str = ""  # that line, as written
+    sectioned: bool = False  # the one chapter is the writer's own section (`# Checking the pump`), so it is a Chapter entry too, with the beats numbered plainly
+
+    @property
+    def has_chapters(self) -> bool:
+        """Whether Chapter entries are made: always for several chapters, and for one only when the writer wrote a section line for it. A script with no
+        sections and one chapter of its own size is just a story, with nothing to name."""
+        return not self.single or self.sectioned
 
     def number(self, chapter: Chapter, i: int) -> str:
         if (chapter.number, i) in self.renumber:  # a revision: a beat keeps the number of the beat it is, and a new one is numbered after the beat before it (1002a)
@@ -723,13 +730,13 @@ class Plan:
         for ch in self.chapters:
             for i, b in enumerate(ch.beats, 1):
                 number = self.number(ch, i)
-                out.append((None if self.single else ch, number, b))
+                out.append((ch if self.has_chapters else None, number, b))
                 for overlay in b.get("overlays") or []:
                     number = numbering.after(number)
                     while number in taken:
                         number = numbering.after(number)
                     taken.add(number)
-                    out.append((None if self.single else ch, number, overlay))
+                    out.append((ch if self.has_chapters else None, number, overlay))
         return out
 
     def sheet(self, parts: "set[int] | None" = None) -> str:
@@ -739,7 +746,7 @@ class Plan:
         for ch in self.chapters:
             if parts is not None and ch.number not in parts:
                 continue
-            if not self.single:
+            if self.has_chapters:
                 out += [f"## Chapter {ch.number} - {cell(ch.title) or 'Untitled'}", "| Beat | Time | Audio | Single still / composition |", "| --- | --- | --- | --- |"]
             elif not out:
                 out += ["| Beat | Time | Audio | Single still / composition |", "| --- | --- | --- | --- |"]
@@ -874,7 +881,7 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                 fresh_scene = False
             elif t == "dialogue":
                 if cur is None:
-                    cur = start(scene.heading or "Continues", ln, sc)
+                    cur = start(heading_words(scene.heading) if scene.heading else "Continues", ln, sc)  # (the heading in words, as the scene's first picture reads it)
                 if len(cur["lines"]) >= LINES_PER_BEAT:
                     cur = start(f"(continued) {cur['picture'][:80]}", ln, sc)
                 who = names.get(el["name"], el["name"].capitalize())
@@ -890,7 +897,7 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                 fresh_scene = False
             elif t == "lyrics":
                 if cur is None:
-                    cur = start(scene.heading or "Continues", ln, sc)
+                    cur = start(heading_words(scene.heading) if scene.heading else "Continues", ln, sc)
                 cur["sung"].append(el["text"])
             elif t == "centred":
                 # Centred text standing alone is a card in the film (THREE YEARS LATER, THE END): a beat of its own that shows the words and has no picture.
@@ -1534,6 +1541,10 @@ def cut(elements: list[dict], chapter_pages: float = CHAPTER_PAGES, max_pages: f
     raw_names = sorted({e["name"] for e in elements if e["t"] == "dialogue"})
     names = handles(raw_names, speakers)
     groups = _chapters(scenes, chapter_pages, max_pages)
+    sections = [t for sc in scenes for _d, t in sc.markers if t]
+    sectioned = len(groups) == 1 and bool(sections)  # one section line and nothing to split by: the story is that one chapter, and the section names it
+    if sectioned:
+        groups = [(sections[0], groups[0][1])]
     numbered = [(_LEADING_NUMBER.match(t) if t else None) for t, _g in groups]
     explicit = [int(m.group(1)) for m in numbered if m]
     use_titles = len(explicit) == len(groups) and len(set(explicit)) == len(groups) and explicit == sorted(explicit)
@@ -1576,7 +1587,7 @@ def cut(elements: list[dict], chapter_pages: float = CHAPTER_PAGES, max_pages: f
             if not b.get("card") and _SHOWS_NOTE.search(" ".join(re.findall(r"\[\[(.*?)\]\]", b["fountain"], re.S))):
                 b["card"] = {"title": "", "text": ""}  # a blank hold: a plain card with no words, said in a note
         front = _piece(all_lines, 0, flat[0]["at"]) if flat else ""
-    plan = Plan(chapters, {r: h for r, h in names.items()}, warnings, source, single, front)
+    plan = Plan(chapters, {r: h for r, h in names.items()}, warnings, source, single, front, sectioned=sectioned)
     if carry["held"]:  # a transition with no beat after it is how the film ends
         plan.end_transition_text = carry["held"][-1]
         plan.end_transition = "fade" if transition_kind(plan.end_transition_text) == "fade" else ""
@@ -1668,6 +1679,21 @@ def title_page(text: str) -> dict[str, str]:
     return entries
 
 
+_UNTITLED = {"", "untitled", "untitled story", "new story", "story", "my story"}
+
+
+def _plain_words(text: object) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def title_from_page(current: object, slug: str, meta: dict[str, str]) -> str:
+    """The story's title as the title page gives it (`Title: PUMP CHECK`, its lines joined), when the story's own title says nothing: empty, a
+    placeholder (Untitled, New story) or only its slug (`pump-check`, or those words). A title a person chose is theirs: '' (change nothing)."""
+    page = " ".join(str(meta.get("title") or "").split())
+    said = _plain_words(current)
+    return page if page and (said in _UNTITLED or said == _plain_words(slug)) and _plain_words(page) != said else ""
+
+
 SETTING_KEYS = ("title_card", "end_card", "card_colours", "transition")
 """Title page entries that are settings of the story, not credits: the complete script writes them (`script.fountain_complete`) and `story_settings` reads them."""
 _CARD_ENTRY = re.compile(r"^(?P<title>.+?)(?:\s+—\s+(?P<subtitle>.+?))?(?:\s*\((?P<seconds>\d+(?:\.\d+)?)s\))?$")  # `TIDE — A Storyworld film (4s)`
@@ -1710,7 +1736,7 @@ _VOICE_NOTE = re.compile(r"(?:^|\s)Voice:\s*([A-Za-z0-9][A-Za-z0-9_-]*)")
 
 
 def voice_of_line(raw: str) -> str:
-    """The voice a line's own note names (`[[Voice: caprice.]]`, as the complete export writes it, alone or with a Delivery and a Note): its slug, or ''."""
+    """The voice a line's own note names (`[[Voice: caprice.]]`, as the complete export writes it, alone or with a Delivery: an older export also wrote the line's take note after it): its slug, or ''."""
     notes = " ".join(re.findall(r"\[\[(.*?)\]\]", raw or "", re.S))
     found = _VOICE_NOTE.search(notes)
     return found.group(1) if found else ""
@@ -1780,7 +1806,7 @@ def records_to_make(plan: Plan) -> int:
     rows = plan.rows()
     scenes = {p["slug"] for _c, _n, b in rows if (p := place_of(b.get("place", ""))) and p["slug"] in plan.places}
     return (
-        (0 if plan.single else sum(1 for ch in plan.chapters if ch.beats))  # a chapter is made by its first beat
+        (sum(1 for ch in plan.chapters if ch.beats) if plan.has_chapters else 0)  # a chapter is made by its first beat
         + len(rows)
         + sum(len(b["lines"]) for _c, _n, b in rows)
         + len(plan.characters)

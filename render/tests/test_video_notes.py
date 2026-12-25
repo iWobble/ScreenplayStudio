@@ -533,3 +533,34 @@ def test_a_sound_placed_before_this_release_is_written_as_it_always_was_even_wit
         records["beats"][0]["dataJson"]["sounds"] = [{"sound": "s-sound-01-1", **kind}]
         text = script.fountain_complete(records)
         assert "[[Sound: a pot lid clanks" in text and "|" not in "".join(ln for ln in text.split("\n") if ln.startswith("[[Sound: a pot")), kind
+
+
+# --- Terminal notes: read from the text, in no field ----------------------------------------------------------------------------------------
+
+
+def test_a_terminal_note_reads_its_command_name_expectation_and_whether_it_changes_anything():
+    note = video_notes.terminal_of("Terminal: pump status | +1s | mutates | save: pump-status | expect: the word READY on the first line | note: for the cold open")
+    assert note == {"command": "pump status", "save": "pump-status", "expect": "the word READY on the first line", "note": "for the cold open", "mutates": True, "derived": False}
+    assert video_notes.terminal_of(r"Terminal: ls \| wc -l | -1.5s")["command"] == "ls | wc -l"  # a bar in a command is written with a backslash; the time is not kept
+    bare = video_notes.terminal_of("Terminal: pump status")
+    assert (bare["save"], bare["expect"], bare["mutates"]) == ("", "", False)
+    assert video_notes.terminal_of("Terminal: | +1s") is None and video_notes.terminal_of("Terminal: +2s") is None and video_notes.terminal_of("Terminal: save: x") is None  # no command
+    assert video_notes.terminal_of("Screen: login-page") is None and video_notes.terminal_of("Slide: loop.txt | +1s") is None  # other notes are not commands
+
+
+def test_the_terminal_notes_of_a_beat_come_from_its_text_and_its_lines_in_the_order_written_each_once():
+    text = "NARRATOR\nOne.\n\n[[Terminal: a | save: x]]\n\nNARRATOR\nTwo.\n\n[[Clear: +0s]]\n[[Terminal: b | save: y | mutates]]\n"
+    assert [n["command"] for n in video_notes.terminals_in(text)] == ["a", "b"]
+    beat = {"fountain": text}
+    assert [n["save"] for n in video_notes.terminals_of(beat, [{"fountain": "NARRATOR\nOne.\n\n[[Terminal: a | save: x]]\n"}])] == ["x", "y"]  # the line's note is the beat's too
+    assert [n["save"] for n in video_notes.terminals_of({}, [{"fountain": "[[Terminal: a | save: x]]"}, {"fountain": "[[Terminal: a | save: x]]"}])] == ["x"]  # a beat made before beats kept their text
+    assert video_notes.terminals_of({"fountain": "INT. LAB - DAY\n\nNARRATOR\nNothing typed.\n"}) == []
+
+
+def test_the_words_for_a_terminal_note_say_what_to_run_what_it_should_show_and_a_warning_when_it_changes_something():
+    note = video_notes.terminal_of("Terminal: gauge read | mutates | save: gauge-read | expect: a number from 1 to 5.")
+    assert video_notes.terminal_words(note) == "Run “gauge read”. It should show: a number from 1 to 5. It changes something (mutates): run it only where that is safe."
+    assert video_notes.terminal_words(video_notes.terminal_of("Terminal: ls")) == "Run “ls”."
+    two = [video_notes.terminal_of("Terminal: a | save: x"), video_notes.terminal_of("Terminal: b | save: y")]
+    assert video_notes.terminal_card(two) == ("x, y", "Run “a”. Run “b”.", "x.txt, y.txt")  # one name, one text file, for each
+    assert video_notes.terminal_card([video_notes.terminal_of("Terminal: a")]) == ("console output", "Run “a”.", "a text file (the note gives no name)")
