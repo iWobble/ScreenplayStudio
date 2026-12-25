@@ -42,7 +42,7 @@ def cmd_plan(a) -> int:
             {
                 "seconds": round(t.duration, 3),
                 "shots": [
-                    {"id": s.shot.id, "start": round(s.start, 3), "seconds": round(s.duration, 3), "lines": [round(p.start, 3) for p in s.lines], **({"sound_starts": round(s.audio_start, 3)} if s.audio_start != s.start else {}), **({"clip": round(s.shot.clip.duration, 3)} if s.shot.clip else {})}
+                    {"id": s.shot.id, "start": round(s.start, 3), "seconds": round(s.duration, 3), "lines": [round(p.start, 3) for p in s.lines], **({"sound_starts": round(s.audio_start, 3)} if s.audio_start != s.start else {}), **({"clip": round(s.shot.clip.duration, 3)} if s.shot.clip else {}), **({"cut_in": [round(w.start, 3), round(w.end, 3)]} if (w := next((w for w in t.cut_ins if w.planned is s), None)) else {})}
                     for s in t.shots
                 ],
             },

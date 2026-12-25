@@ -14,6 +14,10 @@ a shot's picture starts where its sound starts, as it always did. A shot with `p
 word (a silent one, before its own start), so the picture changes while the line before is still being spoken and the voice runs on across the cut.
 A line's `nudge` moves it later (+) or earlier (-) than where it would start, so two voices may overlap. A sound effect with `ring: true` (v225)
 plays in full without lengthening its shot: it sounds on over the shots after it, and only the last shot waits for it, so the film never cuts it off.
+
+A shot with `cut_in` (v245) is a picture laid OVER the film for its own seconds instead of taking a turn of its own: it lasts only as long as its
+words and sounds, the picture before it runs on underneath and shows again when the cut-in goes, and the film waits for one still up at its end. The
+rules must match the Marvin Timeline's (`spine.cut_in`: frontend/src/lib/timelineCutIn.ts), which draws the film from the same numbers.
 """
 
 import json
@@ -35,6 +39,11 @@ MAX_SHORT_SECONDS = 180
 MIN_PICTURE = 0.5  # seconds a picture stays up at the least when the next one is brought forward by a picture lead
 MAX_PICTURE_LEAD = 5.0
 MAX_NUDGE = 10.0
+CUT_IN_JOIN = 0.6  # a cut-in that comes in within this long after another has gone hands over to it: the first stays until the second is fully in
+CUT_IN_FADE = 0.4  # seconds a cut-in cross-fades each way when it asks for a fade and no length
+MAX_CUT_IN_FADE = 600.0  # (a cross-fade is held to half the time the picture is up anyway)
+CUT_IN_HOLD = 4.0  # seconds a cut-in with no seconds, no clip and no sound of its own is up (the default a silent picture holds)
+INTRO_ID = "intro"  # the id of the title card's shot (cards.shots): nothing is laid over a card, so the beat after it is an ordinary one
 
 
 class ManifestError(ValueError):
@@ -161,6 +170,18 @@ class Overlay:
 
 
 @dataclass
+class CutIn:
+    """What a cut-in shot asks for: its picture is laid over the film instead of taking a turn of its own (see the module's notes)."""
+
+    seconds: float | None = None
+    """How long its picture is up from where it comes in: the beat's own hold. None: as long as its clip, else until its own sound ends, else CUT_IN_HOLD."""
+    fade: float = 0.0
+    """Seconds it cross-fades in and out as asked (0: a cut). Never more than half the time the picture is up."""
+    color: str = ""
+    """What shows around a picture that does not fill the frame (an ffmpeg colour, the story's card colour); empty is black."""
+
+
+@dataclass
 class Shot:
     id: str
     still: Path
@@ -214,6 +235,9 @@ class Shot:
     sound does not move. None: the picture starts where the shot's sound starts, as it always did. 0: at the first word."""
     clip: "clips.Clip | None" = None
     """A video of the author over the still, picture-in-picture, with its own sound (see clip.py). The shot lasts at least as long as it plays."""
+    cut_in: CutIn | None = None
+    """Set: the picture is a cut-in, laid over the film for its own seconds (see `CutIn`). It lasts only as long as its words and sounds; its hold and its
+    clip add no time. The first shot of the film, of a chapter and the one after the title card have nothing to cut over: they stay ordinary shots."""
 
 
 @dataclass
@@ -277,6 +301,9 @@ class PlannedShot:
     """The looks on words that fall while this shot's picture is up: (seconds into the picture, the look), as `camera`."""
     anchor: float | None = None
     """Where on the film the picture of a shot that `starts_during` a line comes in (None for any other shot)."""
+    cut_in: bool = False
+    """The shot's picture is a cut-in, laid over the film (`Timeline.cut_ins`): it has no turn of its own, so `duration` is 0 and `start` is where its words
+    end, and the picture before it runs on underneath (its `duration` takes in the cut-in's)."""
 
     def __post_init__(self) -> None:
         if self.audio_start is None:
@@ -286,16 +313,43 @@ class PlannedShot:
 
 
 @dataclass
+class CutInWindow:
+    """Where a cut-in's picture is laid over the film: up from `start` to `end`, its alpha rising over `fade_in` seconds and falling over `fade_out`
+    (a cross-fade; 0 for a cut). One that hands over to the next stays until that one is fully in and has no fade out."""
+
+    planned: PlannedShot
+    start: float
+    end: float
+    fade_in: float
+    fade_out: float
+
+    @property
+    def shot(self) -> Shot:
+        return self.planned.shot
+
+
+@dataclass
 class Timeline:
     shots: list[PlannedShot]
     mix: list[tuple[float, dict]] = field(default_factory=list)
     """The mix cues (v219), each where it falls on the film: (seconds, {kind, amount?, seconds?})."""
     emphasis: list[tuple[float, dict]] = field(default_factory=list)
     """The emphasised words (v219), each where it falls on the film: (seconds, {scale?})."""
+    cut_ins: list[CutInWindow] = field(default_factory=list)
+    """The pictures laid over the film (v245), in the order they come in. Empty for a story with none."""
 
     @property
     def duration(self) -> float:
         return sum(s.duration for s in self.shots)
+
+    @property
+    def pictures(self) -> list[PlannedShot]:
+        """The shots that have a turn of their own: everything but the cut-ins, whose pictures lie over these."""
+        return [s for s in self.shots if not s.cut_in]
+
+    def comes_in(self, planned: PlannedShot) -> float:
+        """Where a shot's picture comes in on the film: its start, or for a cut-in where it is laid over the film."""
+        return next((w.start for w in self.cut_ins if w.planned is planned), planned.start)
 
 
 def _rock(raw: dict | None, where: str) -> Rock | None:
@@ -380,6 +434,49 @@ def _nudge(value, where: str) -> float:
     if not -MAX_NUDGE <= seconds <= MAX_NUDGE:
         raise ManifestError(f"{where}: nudge is -{MAX_NUDGE:g} to {MAX_NUDGE:g} seconds (got {seconds:g})")
     return seconds
+
+
+def _cut_in(raw: object, where: str) -> CutIn | None:
+    """A shot's `cut_in` (v245): absent or false is none; true, or {seconds?, fade?, color?}, is a cut-in. A bad number is refused."""
+    if raw is None or raw is False:
+        return None
+    if raw is True:
+        return CutIn()
+    if not isinstance(raw, dict):
+        raise ManifestError(f"{where}: cut_in is true, or an object with seconds, fade and color (got {raw!r})")
+    out = CutIn(color=str(raw.get("color") or ""))
+    try:
+        if raw.get("seconds") not in (None, ""):
+            out.seconds = float(raw["seconds"])
+        if raw.get("fade") not in (None, ""):
+            out.fade = float(raw["fade"])
+    except (TypeError, ValueError):
+        raise ManifestError(f"{where}: cut_in seconds and fade are numbers (got {raw})") from None
+    if out.seconds is not None and out.seconds <= 0:
+        raise ManifestError(f"{where}: cut_in seconds is more than 0 (got {out.seconds:g}); leave it out to use the clip's length or the shot's sound")
+    if not 0 <= out.fade <= MAX_CUT_IN_FADE:
+        raise ManifestError(f"{where}: cut_in fade is 0–{MAX_CUT_IN_FADE:g} seconds (got {out.fade:g})")
+    return out
+
+
+def cut_in_blocker(shots: list[Shot], k: int) -> str | None:
+    """Why shot `k` is not laid over the film although it asks to be (None: it is, or it never asked). There is nothing to cut over before the first
+    shot of the film, right after the title card, or at the start of a chapter, so it stays an ordinary shot."""
+    shot = shots[k]
+    if shot.cut_in is None:
+        return None
+    if k == 0:
+        return "it is the first shot of the film"
+    if shots[k - 1].id == INTRO_ID:
+        return "it comes right after the title card"
+    if shot.chapter and shot.chapter != shots[k - 1].chapter:
+        return "it is the first shot of its chapter"
+    return None
+
+
+def cutting(shots: list[Shot]) -> list[bool]:
+    """Which shots are laid over the film (see `cut_in_blocker`)."""
+    return [shot.cut_in is not None and cut_in_blocker(shots, k) is None for k, shot in enumerate(shots)]
 
 
 def _word_cues(rows: object, check: Callable[[object], dict | None], where: str, rule: str) -> list[dict]:
@@ -505,6 +602,7 @@ def load(path: Path, *, probe: Callable[[Path], float], need_stills: bool = True
             if shot.clip is None and not shot.hold and not s.get("lines") and not s.get("sfx"):  # it was all the beat had: hold its picture instead
                 shot.hold = clips.FALLBACK_HOLD
                 notes[-1] += f" (its picture is held {clips.FALLBACK_HOLD:g} s instead)"
+        shot.cut_in = _cut_in(s.get("cut_in"), where)
         for j, ln in enumerate(s.get("lines") or [], 1):
             lw = f"{where} line {j}"
             start, end = 0.0, None
@@ -547,6 +645,9 @@ def load(path: Path, *, probe: Callable[[Path], float], need_stills: bool = True
                 shot.sfx[-1].line_nudge = _nudge(fx.get("nudge"), f"{where} sfx {j}")
         shots.append(shot)
 
+    for k, shot in enumerate(shots):  # a cut-in with nothing to cut over plays as a shot of its own: say so, as the Timeline draws it that way
+        if (why := cut_in_blocker(shots, k)) is not None:
+            notes.append(f"shot {shot.id}: marked to cut in over the narration, but {why}, so it plays as a shot of its own")
     music = raw.get("music")
     if music:
         music = {**music, "audio": str(audio_path(music.get("audio") or "", "music")), "volume": float(music.get("volume", 0.12))}
@@ -619,6 +720,8 @@ def plan(manifest: Manifest) -> Timeline:
     said: dict[str, PlannedLine] = {}  # every line laid so far, by its id: a cue on one of its words is placed from it
     moves: list[tuple[float, dict]] = []  # the camera cues, where on the film each falls
     rung = 0.0  # where the latest sound that rings over ends, on the film
+    over = cutting(manifest.shots)  # the shots laid over the film (v245): none for a story that has no cut-ins
+    sound_ends: dict[int, float | None] = {}  # for each of them, where on the film its own words and sounds end (None: it has none)
     for index, shot in enumerate(manifest.shots):
         cursor = shot.lead
         lines: list[PlannedLine] = []
@@ -642,6 +745,8 @@ def plan(manifest: Manifest) -> Timeline:
         # On a word: nudged. Placed in the beat (`at`, v222): a negative one starts before the beat. Either way, never before the film starts.
         sfx_at = [(max(_on_word(said, fx.line, fx.line_at, fx.line_share) + fx.line_nudge, 0.0) - clock) if fx.line in said else max(fx.at, -clock) for fx in shot.sfx]
         sfx_end = max((at + fx.duration for at, fx in zip(sfx_at, shot.sfx, strict=True) if not fx.ring), default=0.0)
+        if over[index]:
+            sound_ends[index] = clock + max(spoken, sfx_end) if max(spoken, sfx_end) > 0 else None
         # A sound that rings over (v225) never lengthens its beat: it sounds on over the pictures after it. The film still never ends before it does,
         # so the last beat waits for every one still ringing, as it waits for a sound of its own.
         rung = max([rung, *(clock + at + fx.duration for at, fx in zip(sfx_at, shot.sfx, strict=True) if fx.ring)])
@@ -651,27 +756,80 @@ def plan(manifest: Manifest) -> Timeline:
         if shot.starts_during and shot.starts_during["line"] in said:  # it comes in at a word already spoken: its hold counts from there
             anchor = _on_word(said, shot.starts_during["line"], shot.starts_during.get("at"), shot.starts_during.get("share"))
             hold = max(0.0, anchor + shot.hold - clock) if shot.hold else 0.0
-        duration = max(hold, spoken, sfx_end, shot.clip.duration if shot.clip else 0.0) + shot.after  # a clip plays to its end
+        clip_seconds = shot.clip.duration if shot.clip else 0.0
+        if over[index]:
+            hold = clip_seconds = 0.0  # a cut-in lasts as long as its words and sounds: how long its picture is up (its hold, its clip) adds no time
+        duration = max(hold, spoken, sfx_end, clip_seconds) + shot.after  # a clip plays to its end
         if index == len(manifest.shots) - 1:
             duration += manifest.end_hold
-        shots.append(PlannedShot(shot, clock, duration, lines, sfx_at=sfx_at, anchor=anchor))  # (a sound may start before its beat's sound: into the beat before)
+        shots.append(PlannedShot(shot, clock, duration, lines, sfx_at=sfx_at, anchor=anchor, cut_in=over[index]))  # (a sound may start before its beat's sound: into the beat before)
         for bucket, cues in (("camera", shot.camera_cues), ("looks", shot.look_cues), ("mix", shot.mix_cues), ("emphasis", shot.emphasis_cues)):
             for cue in cues:
                 when = _on_word(said, cue["line"], cue.get("at"), cue.get("share")) if cue.get("line") in said else clock + cue.get("at", 0.0) if not cue.get("line") else None
                 if when is not None:
                     moves.append((when + cue.get("nudge", 0.0), len(shots) - 1, bucket, {k: v for k, v in cue.items() if k not in ("line", "at", "share", "nudge")}))
         clock += duration
+    windows: list[CutInWindow] = []
+    if any(over):
+        # The film waits for a cut-in still up when the last word is done, as it waits for a sound that rings (the last shot is held until it goes).
+        windows = _cut_in_windows(shots, sound_ends, clock)
+        if windows and (up_to := max(w.end for w in windows)) > clock:
+            shots[-1].duration += up_to - clock
+            clock = up_to
     _pictures(shots, clock)
-    timeline = Timeline(shots)
+    if any(over):
+        windows = _cut_in_windows(shots, sound_ends, clock)
+        _fold(shots)
+    timeline = Timeline(shots, cut_ins=windows)
     for when, own, bucket, cue in moves:  # a camera cue or a look changes the picture that is up when it falls (one that came in at an earlier word, perhaps)
         if bucket in ("mix", "emphasis"):
             getattr(timeline, bucket).append((max(when, 0.0), cue))  # the sound and the captions run on the film's clock: never before it starts
             continue
-        when = max(when, shots[own].start)  # a nudge never brings it before its own beat's picture is up
-        planned = next((p for p in reversed(shots) if p.start <= when + 1e-9), shots[0]) if shots else None
+        when = max(when, 0.0 if shots[own].cut_in else shots[own].start)  # a nudge never brings it before its own beat's picture is up (a cut-in's falls on the picture under it)
+        planned = next((p for p in reversed(shots) if p.start <= when + 1e-9 and not p.cut_in), shots[0]) if shots else None
         if planned is not None:
             getattr(planned, bucket).append((when - planned.start, cue))
     return timeline
+
+
+def _cut_in_windows(shots: list[PlannedShot], sound_ends: dict[int, float | None], total: float) -> list[CutInWindow]:
+    """Where each cut-in is up, once the pictures are cut: from where its picture comes in (a picture lead or a word moves that), for its own seconds,
+    or as long as its clip, or until its own sound ends, or CUT_IN_HOLD. A cross-fade is never more than half that time. A cut-in followed by another
+    that comes in within CUT_IN_JOIN seconds of its going hands over: it stays until the next is fully in and has no fade out. In the order they come in."""
+    starts = _picture_starts(shots, total)
+    asked = []
+    for k, planned in enumerate(shots):
+        if not planned.cut_in:
+            continue
+        ask = planned.shot.cut_in
+        assert ask is not None
+        start = starts[k]
+        end = sound_ends.get(k)
+        seconds = ask.seconds if ask.seconds else (planned.shot.clip.duration if planned.shot.clip else None)
+        if seconds is None:
+            seconds = end - start if end is not None and end > start else CUT_IN_HOLD
+        asked.append((start, k, seconds, min(ask.fade, seconds / 2) if ask.fade > 0 else 0.0))
+    asked.sort(key=lambda a: (a[0], a[1]))
+    windows = []
+    for n, (start, k, seconds, fade) in enumerate(asked):
+        following = asked[n + 1] if n + 1 < len(asked) else None
+        joined = following is not None and following[0] <= start + seconds + CUT_IN_JOIN
+        end = following[0] + following[3] if joined else start + seconds
+        windows.append(CutInWindow(shots[k], start, end, fade, 0.0 if joined else fade))
+    return windows
+
+
+def _fold(shots: list[PlannedShot]) -> None:
+    """The cut-ins have no turn of their own: the nearest picture before each takes in its time and runs on underneath, and the cut-in's own is empty,
+    where its words end. Only the pictures are changed; the sound is laid as it was."""
+    host: PlannedShot | None = None
+    for planned in shots:
+        if not planned.cut_in or host is None:
+            host = planned
+            continue
+        host.duration += planned.duration
+        planned.start += planned.duration
+        planned.duration = 0.0
 
 
 def _on_word(said: dict[str, PlannedLine], ref: str | None, at: float | None, share: float | None) -> float:
@@ -687,6 +845,16 @@ def _pictures(shots: list[PlannedShot], total: float) -> None:
     word, when that comes earlier): as it always did. A line's own nudge never moves its picture (v217). One with a lead starts it that long before its first word (a silent one, before its own
     start). A picture brought forward never comes before 0, never leaves the one before it less than MIN_PICTURE, and never comes later than its sound
     starts unless its lead asks for that (a lead shorter than the lead-in). Nothing changes when no shot asks for a lead or a nudge."""
+    starts = _picture_starts(shots, total)
+    if all(at == planned.audio_start for at, planned in zip(starts, shots, strict=True)):
+        return  # the pictures are the sound's windows, to the last digit
+    for k, planned in enumerate(shots):
+        planned.start = starts[k]
+        planned.duration = (starts[k + 1] if k + 1 < len(shots) else total) - starts[k]
+
+
+def _picture_starts(shots: list[PlannedShot], total: float) -> list[float]:
+    """Where each shot's picture comes in on a film `total` seconds long (see `_pictures`), a cut-in's too; nothing is changed."""
     starts: list[float] = []
     for k, planned in enumerate(shots):
         here = planned.audio_start
@@ -702,11 +870,7 @@ def _pictures(shots: list[PlannedShot], total: float) -> None:
             starts.append(here)
         else:
             starts.append(max(starts[-1], min(max(wanted, starts[-1] + MIN_PICTURE), max(wanted, here), total)))
-    if all(at == planned.audio_start for at, planned in zip(starts, shots, strict=True)):
-        return  # the pictures are the sound's windows, to the last digit
-    for k, planned in enumerate(shots):
-        planned.start = starts[k]
-        planned.duration = (starts[k + 1] if k + 1 < len(shots) else total) - starts[k]
+    return starts
 
 
 def overlaps(timeline: Timeline) -> list[tuple[str, str, float]]:

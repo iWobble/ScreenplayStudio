@@ -12,7 +12,7 @@ from pathlib import Path
 
 from marvin_worker import marvin_api
 
-from . import camera, captions, cards, ffmpeg, formats, numbering, video_notes
+from . import camera, captions, cards, ffmpeg, formats, manifest, numbering, video_notes
 from . import clip as clips
 from . import lines as lines_of
 
@@ -233,6 +233,8 @@ def _pull(story: str, out: Path, creds: tuple[str, str], chosen=None, placeholde
             shot["hold"] = own_hold  # the least this beat lasts: a silent one holds that long, a spoken one at least that long (the picture stays up after the last line)
         elif not spoken and has_still and not clip:  # (a clip gives the beat its length)
             shot["hold"] = DEFAULT_HOLD  # a silent beat with a picture and no time set lasts the default the Timeline also draws it at
+        if (asked := cut_in_of(data(beat), data(story_row))) is not None:
+            shot["cut_in"] = asked  # its picture is laid over the film for its own seconds; whether it can (nothing before it, a card, a chapter) is the plan's to say
         if data(beat).get("chapter"):
             shot["chapter"] = str(data(beat)["chapter"])  # the chapter's slug, as the chapter list below names it
         if move := _move(data(beat), data(scene_row) if scene_row else None, data(story_row)):
@@ -512,6 +514,23 @@ def transition_of(beat: dict, story: dict) -> dict:
         return {}
     seconds = _positive(beat.get("transition_seconds")) or _positive(story.get("transition_seconds"))
     return {"transition": kind, **({"transition_seconds": seconds} if seconds else {})}
+
+
+def cut_in_of(beat: dict, story: dict | None = None) -> dict | None:
+    """What a beat asks for when it is a cut-in (v245): its picture laid over the film for its own seconds, instead of a turn of its own. None for any
+    other beat. `seconds` is the beat's own `hold_seconds` (empty or 0: as long as its clip, else until its own sound ends, else the default hold);
+    `fade` is the cross-fade each way, as the Timeline reads it (Marvin: timelineCutIn.ts `fadeOf`): the beat's own `transition` and `transition_seconds`,
+    never the story's (it is how the film gets into a beat, not how a picture comes over it), 0.4 s when it names none; a cut has none. `color` is
+    what shows around a picture that does not fill the frame: the story's card colour."""
+    if not (beat.get("cut_in") is True or beat.get("cut_in") in ("true", "yes")):  # as the Timeline reads a checkbox
+        return None
+    seconds = _positive(beat.get("hold_seconds"))
+    kind = str(beat.get("transition") or "").strip().lower()
+    return {
+        **({"seconds": seconds} if seconds else {}),
+        **({"fade": _positive(beat.get("transition_seconds")) or manifest.CUT_IN_FADE} if kind in ("fade", "dissolve") else {}),
+        "color": cards.colour((story or {}).get("card_color"), cards.DEFAULT_COLOUR),
+    }
 
 
 def _move(beat: dict, scene: dict | None, story: dict) -> dict | None:
