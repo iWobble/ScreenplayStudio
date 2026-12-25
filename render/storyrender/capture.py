@@ -20,12 +20,12 @@ def seconds_text(seconds: "float | None") -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
-def positions(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> dict[str, float]:
-    """Where each beat's picture starts on the film, by beat number, as the render lays it (`manifest.plan`), from the lengths of the takes. A beat
-    is placed only while every line before it is recorded: the first beat with a line that has no take is the last one placed (it starts where
-    the beat before ends, but nobody can say where anything after it falls). Sound effects that ring over are not counted, so a place is the render's to the nearest second or so."""
+def _laid(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> tuple[list[str], "manifest.Timeline | None", bool]:
+    """The beats' numbers in order, the render's plan for as many of them as can be placed (None when there is none), and whether that is every beat:
+    a line with no take stops it (see `positions`)."""
     shots: list[manifest.Shot] = []
     numbers: list[str] = []
+    complete = True
     for beat in sorted(beats, key=lambda b: numbering.order_key(b.get("number"))):
         held = lines_by_beat.get(str(beat.get("slug") or ""), [])
         unknown = any(not float(_d(ln).get("duration_seconds") or 0) for ln in held)  # a line with no take: how long the beat lasts is not known
@@ -41,11 +41,19 @@ def positions(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: di
         )
         numbers.append(str(beat.get("number")))
         if unknown:
-            break  # this beat starts where the ones before it end, but nothing after it can be placed
+            complete = False  # this beat starts where the ones before it end, but nothing after it can be placed
+            break
     if not shots:
-        return {}
-    timeline = manifest.plan(manifest.Manifest("", (1080, 1920), 30, shots))
-    return {number: planned.start for number, planned in zip(numbers, timeline.shots, strict=True)}
+        return [], None, complete
+    return numbers, manifest.plan(manifest.Manifest("", (1080, 1920), 30, shots)), complete
+
+
+def positions(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> dict[str, float]:
+    """Where each beat's picture starts on the film, by beat number, as the render lays it (`manifest.plan`), from the lengths of the takes. A beat
+    is placed only while every line before it is recorded: the first beat with a line that has no take is the last one placed (it starts where
+    the beat before ends, but nobody can say where anything after it falls). Sound effects that ring over are not counted, so a place is the render's to the nearest second or so."""
+    numbers, timeline, _complete = _laid(beats, lines_by_beat, story)
+    return {number: planned.start for number, planned in zip(numbers, timeline.shots, strict=True)} if timeline else {}
 
 
 def _kind_and_name(beat: dict) -> tuple[str, str]:
@@ -55,10 +63,20 @@ def _kind_and_name(beat: dict) -> tuple[str, str]:
 
 def rows(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> list[dict]:
     """One row for each file to capture, in the order of its first beat: {kind, name, beats, at, seconds, transition, words, have}. A name used by
-    several beats (a screen that comes back) is one row naming all of them; it is there when every one of those beats has it."""
+    several beats (a screen that comes back) is one row naming all of them; it is there when every one of those beats has it. A beat's Terminal
+    notes are rows of kind `terminal` (a console output, saved under the note's `save:` name; `mutates` says it changes something): they are read
+    from the beat's text, they are there when the beat has a picture, and nothing is linked to them by name."""
     where = positions(beats, lines_by_beat, story)
     out: dict[tuple[str, str], dict] = {}
     for beat in sorted(beats, key=lambda b: numbering.order_key(b.get("number"))):
+        for note in video_notes.terminals_of(beat, [_d(ln) for ln in lines_by_beat.get(str(beat.get("slug") or ""), [])]):
+            number = str(beat.get("number"))
+            row = out.setdefault(("terminal", note["save"] or note["command"]), {"kind": "terminal", "name": note["save"], "beats": [], "at": where.get(number), "seconds": None, "transition": "", "words": [], "have": True})
+            if number not in row["beats"]:
+                row["beats"].append(number)
+            row["have"] = row["have"] and bool(str(beat.get("still") or "").strip())
+            if (said := video_notes.terminal_words(note)) not in row["words"]:
+                row["words"].append(said)
         if not video_notes.is_captured(beat):
             continue
         kind, name = _kind_and_name(beat)
@@ -81,6 +99,10 @@ def rows(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -
     return list(out.values())
 
 
+FILES = {"screen": (".png", "screenshot"), "clip": (".webm", "clip"), "terminal": (".txt", "console output")}
+"""For each kind of row: the file name's ending, and what the Kind column calls it."""
+
+
 def _cell(text: object) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
 
@@ -90,21 +112,26 @@ def markdown(found: list[dict], title: str, planned: "list[str] | None" = None) 
     if not found:
         return f"# Capture list: {title}\n\nNothing to capture: no beat names a screenshot or a clip."
     needed = [r for r in found if not r["have"]]
-    shots, clips = sum(1 for r in found if r["kind"] == "screen"), sum(1 for r in found if r["kind"] == "clip")
+    shots, clips, consoles = (sum(1 for r in found if r["kind"] == kind) for kind in ("screen", "clip", "terminal"))
     out = [
         f"# Capture list: {title}",
         "",
-        f"{len(needed)} to capture, {len(found) - len(needed)} already there ({shots} screenshot{'s' if shots != 1 else ''}, {clips} clip{'s' if clips != 1 else ''} in all).",
+        f"{len(needed)} to capture, {len(found) - len(needed)} already there ({shots} screenshot{'s' if shots != 1 else ''}, {clips} clip{'s' if clips != 1 else ''}"
+        + (f", {consoles} console output{'s' if consoles != 1 else ''}" if consoles else "")
+        + " in all).",
         "Save each screenshot as a PNG and each clip as a WEBM or MP4 with the name given, then upload it into the beat's Still (a screenshot) or Clip (a clip), or into the library under that name or `<story>-<name>` and run this again.",
+        *(["A console output is the text a command prints: run the command named (one marked `mutates` changes something, so run it only where that is safe) and save what it prints as a text file with the name given. "
+           "Nothing links it to its beat yet: it is there when the beat has a picture."] if consoles else []),
         "",
         "| Beat | Save as | Kind | Falls at | Seconds | Transition | What to capture | Status |",
         "|---|---|---|---|---|---|---|---|",
     ]
     for r in found:
-        saved = f"`{r['name']}.png`" if r["kind"] == "screen" else f"`{r['name']}.webm`"
+        suffix, label = FILES[r["kind"]]
+        saved = f"`{r['name']}{suffix}`" if r["name"] else "(no name given)"
         seconds = "" if r["seconds"] is None else f"{r['seconds']:g}"
         out.append(
-            f"| {', '.join(r['beats'])} | {saved} | {'screenshot' if r['kind'] == 'screen' else 'clip'} | {seconds_text(r['at'])} | {seconds} | {_cell(r['transition'])} | {_cell(' / '.join(r['words']))} | {'have it' if r['have'] else 'needed'} |"
+            f"| {', '.join(r['beats'])} | {saved} | {label} | {seconds_text(r['at'])} | {seconds} | {_cell(r['transition'])} | {_cell(' / '.join(r['words']))} | {'have it' if r['have'] else 'needed'} |"
         )
     if planned:  # where the beats fall against the outline's At notes (the film is not changed by them)
         out += ["", "Planned starts (from the At notes), against where each beat falls on the film:", *[f"- {line}" for line in planned]]
@@ -138,14 +165,22 @@ def find_asset(creds: tuple[str, str], story: str, kind: str, name: str) -> tupl
 
 def planned_report(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> list[str]:
     """For each beat with a planned start (an At note), where it falls on the film against where it was planned: `beat 03 is planned at 0:10 and
-    falls at 0:11: 1 s late`. Only beats whose place is known (the lines before them are recorded); nothing is changed by it."""
-    where = positions(beats, lines_by_beat, story)
+    falls at 0:11: 1 s late`. Only beats whose place is known (the lines before them are recorded); nothing is changed by it. When every line is
+    recorded the film's length is known, and a planned start at or past its end (an At note written for a longer outline, or for a sample cut out of
+    one) is said to be out of reach, not measured as a number of seconds early."""
+    numbers, timeline, complete = _laid(beats, lines_by_beat, story)
+    where = {number: planned.start for number, planned in zip(numbers, timeline.shots, strict=True)} if timeline else {}
+    length = timeline.duration if timeline and complete else None
     out: list[str] = []
     for beat in sorted(beats, key=lambda b: numbering.order_key(b.get("number"))):
         planned, number = beat.get("planned_start"), str(beat.get("number"))
         if planned in (None, "") or number not in where:
             continue
+        planned_at = f"beat {number} is planned at {video_notes.clock(float(planned))}"
+        if length is not None and float(planned) >= length:
+            out.append(f"{planned_at}, but the film ends at {video_notes.clock(length)}, so that start cannot be reached")
+            continue
         gap = round(where[number] - float(planned))
         verdict = "on time" if gap == 0 else f"{abs(gap)} s {'late' if gap > 0 else 'early'}"
-        out.append(f"beat {number} is planned at {video_notes.clock(float(planned))} and falls at {video_notes.clock(where[number])}: {verdict}")
+        out.append(f"{planned_at} and falls at {video_notes.clock(where[number])}: {verdict}")
     return out

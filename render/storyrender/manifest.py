@@ -41,6 +41,20 @@ class ManifestError(ValueError):
     pass
 
 
+class MissingStills(ManifestError):
+    """Every shot that has no still, found together (`ids`): a full render needs a picture on each, and saying one at a time sends a person round again for the next."""
+
+    SHOWN = 6  # shots named in the message before "and N more"
+
+    def __init__(self, ids: list[str]):
+        self.ids = ids
+        if len(ids) == 1:
+            super().__init__(f"shot {ids[0]}: no still (make one for that beat, or render a draft, which shows a plain card in its place)")
+        else:
+            more = f" and {len(ids) - self.SHOWN} more" if len(ids) > self.SHOWN else ""
+            super().__init__(f"shots {', '.join(ids[: self.SHOWN])}{more}: no still (make one for each of those beats, or render a draft, which shows a plain card in its place)")
+
+
 @dataclass(frozen=True)
 class Rock:
     """A ship's rocking over the still: the frame rolls from side to side and rises and falls a little, in a steady rhythm that carries on across cuts
@@ -408,13 +422,15 @@ def load(path: Path, *, probe: Callable[[Path], float], need_stills: bool = True
             raise ManifestError(f"{where}: no such file {value}")
         return file
 
+    if need_stills:  # every shot without one at once: a person fixes them together, and one at a time they would be found by failing again and again
+        missing = [str(s.get("id") or f"shot{i}") for i, s in enumerate(shots_raw, 1) if not s.get("still")]
+        if missing:
+            raise MissingStills(missing)
     shots: list[Shot] = []
     notes: list[str] = []
     for i, s in enumerate(shots_raw, 1):
         sid = str(s.get("id") or f"shot{i}")
         where = f"shot {sid}"
-        if not s.get("still") and need_stills:
-            raise ManifestError(f"{where}: no still (make one for that beat, or render a draft, which shows a plain card in its place)")
         still = audio_path(s["still"], f"{where} still") if (s.get("still") and (need_stills or (base / s["still"]).is_file())) else Path()
         move = s.get("move") or {}
         shot = Shot(

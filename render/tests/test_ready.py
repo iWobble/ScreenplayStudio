@@ -241,3 +241,83 @@ def test_the_storys_fade_counts_for_every_beat_that_sets_none_and_the_two_ends_o
     assert "out of beat 1002 (the end of the film)" in _fades(story=ending, beats=[_beat("1001"), _beat("1002")], lines=_said_in("1002"))[0]
     assert _fades(story=ending, beats=[_beat("1001"), _beat("1002", tail_seconds=2.5)], lines=_said_in("1002")) == []
     assert _fades(story={**ending, "outro_title": "The End"}, beats=[_beat("1001"), _beat("1002")], lines=_said_in("1002")) == []  # the end card is what fades out
+
+
+# --- a local voice, and a film of screens and terminals (the replay of a training film) ----------------------------------------------------------
+
+
+def test_a_local_voice_needs_no_elevenlabs_id_only_a_clone_that_is_ready():
+    ready_voice = {"v1": {"provider": "local", "clone_status": "ready"}}  # no ElevenLabs id: it is never sent there
+    assert not [f for f in run(voices=ready_voice) if f[1] == "Voices"]
+    assert not any("ElevenLabs id" in f[2] for f in run(voices={"v1": {"provider": "Local", "clone_status": "Ready", "elevenlabs_voice_id": ""}}))
+    for status in ("draft", "checking", "failed", ""):
+        said = [f for f in run(voices={"v1": {"provider": "local", "clone_status": status}}) if f[1] == "Voices"]
+        assert said and all(f[0] == "fix" and "local voice “v1” is not ready" in f[2] and "ElevenLabs" not in f[2] for f in said), status
+    assert "clone status is draft" in [f[2] for f in run(voices={"v1": {"provider": "local", "clone_status": "draft"}})][0]
+    # the ElevenLabs cases keep their words
+    assert any("the voice “v1” has no ElevenLabs id, so it is never sent to ElevenLabs" in f[2] for f in run(voices={"v1": {"provider": "elevenlabs"}}))
+    assert any("has no ElevenLabs id" in f[2] for f in run(voices={"v1": {}}))  # a voice from before the provider field
+
+
+SCREEN_BEAT = {"slug": "s-beat-02", "number": "02", "picture": "Interior: Lab.", "screen": "settings-page", "capture": "The settings page."}
+TERMINAL_BEAT = {"slug": "s-beat-03", "number": "03", "picture": "Interior: Lab.", "scene": "sc2", "fountain": "INT. LAB - DAY\n\nNARRATOR\nCheck it.\n\n[[Terminal: pump status | +1s | save: pump-status | expect: READY]]\n"}
+SCENES_TWO = [{"slug": "sc1", "place": "Cabin", "set_dressing": "lantern"}, {"slug": "sc2", "place": "Lab"}]
+SCORE_PLACEHOLDER = {"slug": "s-score", "title": "Score", "kind": "music", "prompt": "Quiet music.", "source": "generated"}
+
+
+def _quiet_story(**changes):
+    """A story with nothing for the AI to draw: a screen, a terminal beat and a held picture, a lab with no set dressing, and the import's score placeholder."""
+    return run(story={**GOOD["story"], "slug": "s"}, beats=[SCREEN_BEAT, TERMINAL_BEAT], scenes=SCENES_TWO, sounds=[SCORE_PLACEHOLDER], lines=[{"speaker": "narrator", "voice": "v1", "beat": "s-beat-03"}], **changes)
+
+
+def test_a_film_of_screens_and_terminals_is_not_asked_about_people_expression_focus_set_dressing_or_the_scores_length():
+    looks = [f[2] for f in _quiet_story() if f[0] == "look"]
+    assert not [t for t in looks if any(w in t for w in ("nobody in the cast", "expression", "focus", "set dressing", "no length"))], looks
+    assert not [f for f in _quiet_story() if f[0] == "fix"]
+
+
+def test_what_waits_for_a_capture_is_still_said_for_a_screen_and_for_a_console_output():
+    looks = [f[2] for f in _quiet_story() if f[0] == "look"]
+    assert any("1 beat wait for a screenshot or clip to be captured" in t and "02" in t for t in looks)
+    assert any("1 beat waits for a console output to be captured" in t and "the capture list names each command" in t and t.endswith(": 03") for t in looks)
+    done = [f[2] for f in run(story={**GOOD["story"], "slug": "s"}, beats=[SCREEN_BEAT, {**TERMINAL_BEAT, "still": "asset-1"}], scenes=SCENES_TWO, sounds=[SCORE_PLACEHOLDER]) if f[0] == "look"]
+    assert not any("console output" in t for t in done)  # its picture is there
+
+
+def test_a_beat_the_ai_will_draw_is_still_asked_in_a_story_that_has_screens():
+    drawn = {"slug": "s-beat-04", "number": "04", "picture": "A cook enters.", "scene": "sc1", "cast": ""}
+    looks = [f[2] for f in run(story={**GOOD["story"], "slug": "s"}, beats=[SCREEN_BEAT, TERMINAL_BEAT, drawn], scenes=[*SCENES_TWO, {"slug": "sc3", "place": "Galley"}], sounds=[SCORE_PLACEHOLDER]) if f[0] == "look"]
+    assert "1 beat with nobody in the cast (the picture shows no one): 04" in " ".join(looks)
+    assert any("no beat says what the people are doing (expression)" in t for t in looks) and any("no beat says the one thing the picture is about (focus)" in t for t in looks)
+    assert "1 of 2 scenes have no set dressing (what is in the place): Galley" in looks  # the lab only the terminal beat is in is not counted
+    assert any("no length" in t and "Score" in t for t in looks)  # a drawn film is still told its score has no length
+
+
+def test_a_beat_whose_picture_is_put_there_and_asks_nothing_of_the_ai_is_not_asked_either():
+    held = {"slug": "s-beat-05", "number": "05", "picture": "A photo.", "still": "asset-9"}
+    assert not [f for f in run(beats=[*GOOD["beats"], held]) if f[0] == "look" and "nobody in the cast" in f[2]]
+    asked = {**held, "cast": "s-val", "expression": ""}  # but one that names a cast is drawn for
+    assert not [f for f in run(beats=[asked]) if "nobody" in f[2]] and [f for f in run(beats=[asked]) if "expression" in f[2]]
+
+
+def test_the_timing_findings_are_in_the_written_report_not_only_in_its_count():
+    text, fixes, looks = ready.report([("look", "Timing", "beat 01 is planned at 10:00, but the film ends at 0:54, so that start cannot be reached")], {"beats": 1}, "now")
+    assert looks == 1 and "Timing: beat 01 is planned at 10:00" in text
+
+
+def test_the_job_reads_a_film_of_terminal_beats_with_a_local_voice_and_shows_the_timing_look(monkeypatch, tmp_path):
+    fake = Marvin()
+    note_text = "INT. LAB - DAY\n\nNARRATOR\nCheck it.\n\n[[Terminal: pump status | save: pump-status | expect: READY]]\n"
+    fake.records["story"][0]["dataJson"].update(setting="A lab.", premise="A check.")
+    fake.records["voice"] = [{"id": "v1", "slug": "v1", "title": "V", "dataJson": {"provider": "local", "clone_status": "ready"}}]
+    fake.records["cast-member"] = [{"id": "c1", "slug": "s-nar", "title": "Narrator", "dataJson": {"story": "s", "speaker": "narrator", "presence": "voice only", "voice": "v1"}}]
+    fake.records["beat"] = [{"id": "b1", "slug": "s-beat-01", "title": "B", "dataJson": {"story": "s", "number": "01", "picture": "Interior: Lab", "planned_start": 600, "fountain": note_text}}]
+    fake.records["speech-line"] = [{"id": "l1", "slug": "s-line-01-1", "title": "L", "dataJson": {"story": "s", "beat": "s-beat-01", "speaker": "narrator", "voice": "v1", "text": "Check it.", "order": 1, "duration_seconds": 3.0}}]
+    monkeypatch.setattr(jobs.marvin_api, "query", fake.query)
+    monkeypatch.setattr(jobs.marvin_api, "request", fake.request)
+    done = jobs.check_ready({"job": "j", "args": {"story": "s"}}, Context(creds=("http://m", "tok"), work=tmp_path, name="check-ready-1"))
+    text = done["log"]
+    assert done["result"]["fix"] == 0 and "Nothing stops a picture or a recording from being made." in text  # a local voice that is ready is not a blocker
+    assert "nobody in the cast" not in text and "expression" not in text and "focus" not in text
+    assert "1 beat waits for a console output to be captured" in text
+    assert "Timing: beat 01 is planned at 10:00, but the film ends at 0:" in text and done["result"]["look"] == 2  # the two looks are counted and both written (the Timing one was counted and never written before)

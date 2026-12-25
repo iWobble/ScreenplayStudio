@@ -37,6 +37,11 @@ def _seconds(row: dict) -> float | None:
         return None
 
 
+def _placed(beat: dict) -> bool:
+    """A beat with its picture already there and nothing asked of the AI for it (no cast, expression, focus or shot direction)."""
+    return bool(_text(beat, "still")) and not any(_text(beat, key) for key in ("cast", "expression", "focus", "direction"))
+
+
 def _names(items: list[str]) -> str:
     items = list(dict.fromkeys(items))
     return ", ".join(items[:SHOWN]) + (f" and {len(items) - SHOWN} more" if len(items) > SHOWN else "")
@@ -83,6 +88,9 @@ def check(
     def voice_problem(name: str, who: str) -> None:
         if name not in voices:
             fix("Voices", f"{who}: the voice “{name}” is not in this workspace (import the voices, or choose another)")
+        elif _text(voices[name], "provider").lower() == "local":  # a local voice is never sent to ElevenLabs: it has no id there, and is ready when its clone is
+            if _text(voices[name], "clone_status").lower() != "ready":
+                fix("Voices", f"{who}: the local voice “{name}” is not ready yet (its clone status is {_text(voices[name], 'clone_status') or 'not set'}, and it needs ready): make it first, or no take of it can be made")
         elif not _text(voices[name], "elevenlabs_voice_id"):
             fix("Voices", f"{who}: the voice “{name}” has no ElevenLabs id, so it is never sent to ElevenLabs")
 
@@ -124,14 +132,23 @@ def check(
     if longer:  # a take longer than its Fit note asks for: the render does not shorten it yet (v242)
         shown = ", ".join(f"{_text(ln, 'speaker') or 'a line'} {_number(ln, 'duration_seconds'):g} s, fit {_number(ln, 'fit_seconds'):g} s" for ln in longer[:3]) + ("…" if len(longer) > 3 else "")
         look("Voices", f"{len(longer)} line{'s' if len(longer) != 1 else ''} take longer than their Fit note asks for ({shown}): the render does not speed up or pad a take to it yet")
-    # Beats: the cast of each picture (a beat that shows a plain card has no picture: nobody is in it and nothing is described)
-    pictures = [b for b in beats if not cards.is_plain(b) and not video_notes.is_captured(b)]
+    # Beats: the cast of each picture. Only a beat the AI will draw is asked who is in it and what it shows: a plain card, a screenshot or clip, a
+    # terminal beat (its Terminal notes name a command to capture) and a beat whose picture is already put there have no picture to describe.
+    by_beat: dict[str, list[dict]] = defaultdict(list)
+    for ln in lines:
+        by_beat[_text(ln, "beat")].append(ln)
+    commands = {id(b): video_notes.terminals_of(b, by_beat.get(_text(b, "slug"), [])) for b in beats}
+    drawn = lambda b: not (cards.is_plain(b) or video_notes.is_captured(b) or commands[id(b)] or _placed(b))  # noqa: E731
+    pictures = [b for b in beats if drawn(b)]
     nobody = sorted((_text(b, "number") for b in pictures if not _slugs(b.get("cast"))), key=numbering.order_key)
     if nobody:
         look("Beats", f"{len(nobody)} beat{'s' if len(nobody) != 1 else ''} with nobody in the cast (the picture shows no one): {_names(nobody)}")
     captured = sorted((_text(b, "number") for b in beats if (_text(b, "screen") and not _text(b, "still")) or (_text(b, "clip_name") and not _text(b, "clip"))), key=numbering.order_key)
     if captured:  # a screenshot or clip someone captures: a draft shows a labelled card until it is there, a full render needs it
         look("Beats", f"{len(captured)} beat{'s' if len(captured) != 1 else ''} wait for a screenshot or clip to be captured (the capture list names each): a draft shows a labelled card, a full render needs the file: {_names(captured)}")
+    typed = sorted((_text(b, "number") for b in beats if commands[id(b)] and not _text(b, "still") and not video_notes.is_captured(b)), key=numbering.order_key)
+    if typed:  # a console output someone captures: the same as a screenshot, and the capture list names each command
+        look("Beats", f"{len(typed)} beat{'s' if len(typed) != 1 else ''} wait{'s' if len(typed) == 1 else ''} for a console output to be captured (the capture list names each command): a draft shows a labelled card, a full render needs a picture: {_names(typed)}")
     unknown = sorted({s for b in beats for s in _slugs(b.get("cast")) if s not in by_slug})
     if unknown:
         fix("Beats", f"the cast names {_names(unknown)}, who {'is' if len(unknown) == 1 else 'are'} not a Character of this story")
@@ -152,16 +169,21 @@ def check(
         look("Beats", f"{len(covered)} fade{' is' if one else 's are'} longer than the quiet at {'its' if one else 'their'} cut, so someone speaks over black: {_names(covered)}. "
              "Shorten the fade, or give the beat before it more tail and the beat after it more lead-in")  # fmt: skip
 
-    # Scenes
-    bare = [_text(s, "place") or _text(s, "slug") for s in scenes if not _text(s, "set_dressing")]
+    # Scenes: one that only beats nobody draws are in (screens, terminals, cards) is never seen, so what is in it is not asked
+    in_scene: dict[str, list[dict]] = defaultdict(list)
+    for b in beats:
+        in_scene[_text(b, "scene")].append(b)
+    seen = [s for s in scenes if not in_scene.get(_text(s, "slug")) or any(drawn(b) for b in in_scene[_text(s, "slug")])]
+    bare = [_text(s, "place") or _text(s, "slug") for s in seen if not _text(s, "set_dressing")]
     if bare:
-        look("Scenes", f"{len(bare)} of {len(scenes)} scenes have no set dressing (what is in the place): {_names(bare)}")
+        look("Scenes", f"{len(bare)} of {len(seen)} scenes have no set dressing (what is in the place): {_names(bare)}")
 
     # Sounds
     empty = [_text(s, "title") or _text(s, "slug") for s in sounds if _text(s, "source") in ("", "generated") and not _text(s, "prompt")]
     if empty:
         fix("Sounds", f"{len(empty)} sound{'s' if len(empty) != 1 else ''} to generate with no prompt: {_names(empty)}")
-    unsized = [_text(s, "title") or _text(s, "slug") for s in sounds if _text(s, "source") in ("", "generated") and not s.get("duration_seconds") and _text(s, "prompt")]
+    score = f"{_text(story, 'slug')}-score" if not pictures else ""  # the import's placeholder for the music under the film: a film with nothing drawn (screens, terminals) is not waiting for it, so its length is not asked
+    unsized = [_text(s, "title") or _text(s, "slug") for s in sounds if _text(s, "source") in ("", "generated") and not s.get("duration_seconds") and _text(s, "prompt") and _text(s, "slug") != score]
     if unsized:
         look("Sounds", f"{len(unsized)} sound{'s' if len(unsized) != 1 else ''} with no length (the generator then guesses): {_names(unsized)}")
     # A Sound's length holds any real length (your own 72 s music bed), but ElevenLabs makes an effect or ambience of 0.5 to 30 s and refuses
@@ -248,7 +270,7 @@ def _voice_plan(plan: dict, characters: list[dict], lines: list[dict], voices: d
             fix("Voices", f"the free ElevenLabs plan refuses library voices when a recording is asked for: {', '.join(library[:SHOWN])}")
 
 
-AREAS = ("Story", "Characters", "Voices", "Beats", "Scenes", "Sounds")
+AREAS = ("Story", "Characters", "Voices", "Beats", "Scenes", "Sounds", "Timing")
 
 
 def report(findings: list[tuple[str, str, str]], counts: dict[str, int], when: str) -> tuple[str, int, int]:
