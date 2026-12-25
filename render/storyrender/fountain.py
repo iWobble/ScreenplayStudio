@@ -1261,7 +1261,7 @@ def beat_cues(beat: dict, story: str, number: str, numbers: dict[int, str]) -> l
         for cue in ln.get("cues") or []:
             entry: dict = {"line": f"{story}-line-{number}-{i}", "word": cue["word"]}
             if cue.get("sound"):
-                k = next((k for k, c in enumerate(sounds, 1) if c.get("line") == i and c.get("word") == cue["word"] and c.get("prompt") == cue["sound"]), None)
+                k = next((k for k, c in enumerate(sounds, 1) if c.get("line") == i and c.get("word") == cue["word"] and c.get("prompt") == cue["sound"] and not c.get("after")), None)
                 if k:
                     entry["sound"] = f"{story}-sound-{number}-{k}"
                     if "ring" in cue:
@@ -1281,12 +1281,18 @@ def beat_cues(beat: dict, story: str, number: str, numbers: dict[int, str]) -> l
                 if overlay is not None and id(overlay) in numbers:
                     entry["pic"] = f"{story}-beat-{numbers[id(overlay)]}"
             out.append(entry)
+        for k, c in enumerate(sounds, 1):  # a Sound note after this line: at the end of its words (v242)
+            if c.get("after") and c.get("line") == i:
+                out.append({"line": f"{story}-line-{number}-{i}", "word": c["word"], "sound": f"{story}-sound-{number}-{k}", "after": True, **({"nudge": c["nudge"]} if c.get("nudge") else {}), **{key: c[key] for key in PLACED if key in c}})
     return out
+
+
+PLACED = ("volume", "ring", "wait", "hold", "trim", "also")  # what a Sound note's options say of a use of the sound (v242): kept on the placement, never on the Sound
 
 
 def own_sounds(beat: dict, story: str, number: str) -> list[dict]:
     """A beat's `sounds`: the sounds its own words call for, placed from its start; a Sound note among a line's words is a cue instead (`beat_cues`)."""
-    return [{"sound": f"{story}-sound-{number}-{i}", "at": c.get("at", 0)} for i, c in enumerate(beat.get("sounds") or [], 1) if "line" not in c]
+    return [{"sound": f"{story}-sound-{number}-{i}", "at": c.get("at", 0), **{k: c[k] for k in PLACED if k in c}} for i, c in enumerate(beat.get("sounds") or [], 1) if "line" not in c]
 
 
 def sound_cues(beat: dict) -> list[dict]:
@@ -1306,7 +1312,10 @@ def sound_cues(beat: dict) -> list[dict]:
         cues.append({"kind": "music", "title": "Sung: " + _short(beat["sung"][0]), "prompt": "Sung, as written: " + " / ".join(beat["sung"]) + (f". {about}" if about else "")})
     seen: set[str] = set()
     on_words = cue_sounds(beat)  # a Sound note among a line's words is that word's (v211): it comes after the beat's own sounds
-    for found in _NOTE.finditer(beat.get("fountain") or ""):  # a note that says `Sound: …` is the writer's own cue: the clearest there is
+    from . import video_notes  # (it reads this module: imported here, not at the top)
+
+    own_text = video_notes.head_of(beat.get("fountain") or "") if beat.get("lines") else beat.get("fountain") or ""  # a Sound note in the head is the beat's; after a line it is that line's
+    for found in _NOTE.finditer(own_text):  # a note that says `Sound: …` is the writer's own cue: the clearest there is
         if not found.group(0).endswith("]]") or _cue_note(found) is not None:
             continue
         note = found.group(0)[2:-2]
@@ -1318,18 +1327,24 @@ def sound_cues(beat: dict) -> list[dict]:
         at = re.search(r"\s+at\s+(\d+(?:\.\d+)?)\s*s$", said)
         if at:
             said = said[: at.start()].rstrip(". ")
-        start = float(at.group(1)) if at else 0.0
-        volume = None
-        for option in options:
-            if later := re.fullmatch(r"\+(\d+(?:\.\d+)?)s", option):  # `+1.5s`: that long after the beat starts
-                start = float(later.group(1))
-            elif loud := re.fullmatch(r"vol(?:ume)?\s+(\d+(?:\.\d+)?)", option, re.I):
-                volume = float(loud.group(1))
+        opts = video_notes.sound_options(options)
+        start = opts["start"] if opts["start"] is not None else float(at.group(1)) if at else 0.0
         if said and said.lower() not in seen:
             seen.add(said.lower())
-            cues.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "at": start, **({"volume": volume} if volume is not None else {})})
-    if seen or on_words:  # the writer named this beat's sounds: what the words might suggest is not added to them
-        return cues + on_words
+            cues.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "at": start, **video_notes.placement_of(opts, bool(options))})
+    after: list[dict] = []
+    for i, ln in enumerate(beat.get("lines") or [], 1):  # a Sound note after a line is that line's, at its end (v242)
+        for words in video_notes.notes_in(video_notes.trailing(ln.get("fountain") or "")):
+            m = _SOUND_NOTE.match(words)
+            if not m:
+                continue
+            said, *options = (x.strip() for x in m.group(1).split("|"))
+            said = said.rstrip(".")
+            opts = video_notes.sound_options(options)
+            if said:
+                after.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "line": i, "word": _words(ln.get("text") or ""), "after": True, **({"nudge": opts["start"]} if opts["start"] else {}), **video_notes.placement_of(opts, bool(options))})
+    if seen or after or on_words:  # the writer named this beat's sounds: what the words might suggest is not added to them
+        return cues + after + on_words
     for sentence in sentences:
         found = []
         m = _SOUND_OF.search(sentence)

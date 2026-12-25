@@ -249,8 +249,8 @@ def pause_of(words: str) -> "float | None":
 
 
 def pauses(text: str) -> float:
-    """The seconds of every Pause note standing alone on a line of `text`, added up."""
-    return round(sum(s for w in notes_in(text) if (s := pause_of(w)) is not None), 4)
+    """The seconds of every Pause note (and Sound note's `hold`) standing alone on a line of `text`, added up."""
+    return round(sum(silence_of(w) for w in notes_in(text)), 4)
 
 
 def fit_of(words: str) -> "float | None":
@@ -352,19 +352,109 @@ def write_at(d: dict, text: object, title: str) -> tuple[str, str]:
     return f"[[At: {clock(want)}{' | ' + label if label else ''}]]", found[2] if found else ""
 
 
-def fit_notes(d: dict, notes: list[str]) -> list[str]:
+def fit_notes(d: dict, notes: list[str], rest: "list[str] | None" = None) -> list[str]:
     """A line's trailing notes for the complete script with its Fit note kept as written while `fit_seconds` says the same, rewritten from the field
-    once it differs, and written from the field when there is no note; untouched when the line holds no `fit_seconds`."""
+    once it differs, and written from the field when there is no note; untouched when the line holds no `fit_seconds`. `rest` is the beat's notes
+    the script writes after its last line (a beat whose lines hold no text of their own): a Fit note there that agrees is the line's, as written."""
     if _empty(d, "fit_seconds"):
         return notes
     try:
         want = float(d["fit_seconds"])
     except (TypeError, ValueError):
         return notes
-    have = [n for n in notes if (m := re.fullmatch(r"\[\[(.*)\]\]", n)) and fit_of(m.group(1)) is not None]
-    if have and abs(fit_of(re.fullmatch(r"\[\[(.*)\]\]", have[0]).group(1)) - want) < 0.05:
+
+    def fits(note: str) -> "float | None":
+        m = re.fullmatch(r"\[\[(.*)\]\]", note, re.S)
+        return fit_of(m.group(1)) if m else None
+
+    have = [n for n in notes if fits(n) is not None]
+    if have and abs(fits(have[0]) - want) < 0.05:
+        return notes
+    if not have and any(fits(n) is not None and abs(fits(n) - want) < 0.05 for n in rest or []):
         return notes
     return [f"[[Fit: {_g(want)}s]]", *[n for n in notes if n not in have]]
+
+
+# --- Sound options (v242) -----------------------------------------------------------------------------------------------------------------
+
+_SOUND = re.compile(r"sound\s*:\s*(.+)", re.I | re.S)
+
+
+def sound_options(parts: list[str]) -> dict:
+    """The options after the words of a `[[Sound: name | wait | hold 4s | trim 5s | +1.5s | vol 0.7 | even | 3s]]` note: `start` (`+1.5s` later, `-0.5s`
+    earlier than its place), `volume`, `wait`, `hold` and `trim` (seconds), and `also`: the ones kept as written (`even`, a plain `3s`). `unknown`
+    is the parts that are none of these."""
+    out: dict = {"start": None, "volume": None, "wait": False, "hold": None, "trim": None, "also": [], "unknown": []}
+    for part in (p.strip() for p in parts):
+        if not part:
+            continue
+        if m := re.fullmatch(r"([+-])(\d+(?:\.\d+)?)s", part, re.I):
+            out["start"] = float(m.group(2)) * (-1 if m.group(1) == "-" else 1)
+        elif m := re.fullmatch(r"vol(?:ume)?\s+(\d+(?:\.\d+)?)", part, re.I):
+            out["volume"] = float(m.group(1))
+        elif re.fullmatch(r"wait", part, re.I):
+            out["wait"] = True
+        elif m := re.fullmatch(r"hold\s+(\d+(?:\.\d+)?)s", part, re.I):
+            out["hold"] = float(m.group(1))
+        elif m := re.fullmatch(r"trim\s+(\d+(?:\.\d+)?)s", part, re.I):
+            out["trim"] = float(m.group(1))
+        elif re.fullmatch(r"even|\d+(?:\.\d+)?s", part, re.I):
+            out["also"].append(part)
+        else:
+            out["unknown"].append(part)
+    return out
+
+
+def placement_of(opts: dict, bar: bool) -> dict:
+    """What a Sound note's options say of the sound's use, as the keys of a placement (`beat.sounds`) or a cue row: `volume` (a gain in the mix,
+    not the library Sound's), `ring` (a note with options that does not `wait` plays on over what follows, never lengthening its beat), `wait`
+    (stored: the render honours it later), `hold` (also a pause, see `pauses`), `trim`, and `also`. A note with no options gets none."""
+    out: dict = {}
+    if opts["volume"] is not None:
+        out["volume"] = opts["volume"]
+    if bar and not opts["wait"]:
+        out["ring"] = True
+    for key in ("wait", "hold", "trim", "also"):
+        if opts[key]:
+            out[key] = opts[key]
+    return out
+
+
+def sound_hold(words: str) -> float:
+    """The seconds a Sound note holds the film for (`hold 4s`): a pause at that place, as a Pause note is. 0 for any other note."""
+    m = _SOUND.fullmatch(words.strip())
+    return sound_options(m.group(1).split("|")[1:])["hold"] or 0.0 if m else 0.0
+
+
+def silence_of(words: str) -> float:
+    """The silence a note asks for at its place: a Pause note's seconds, or a Sound note's `hold`."""
+    return pause_of(words) or sound_hold(words)
+
+
+def sound_words(prompt: str, placed: dict, *, nudge: "float | None" = None) -> str:
+    """A placement as the Sound note that says it: `[[Sound: name | wait | hold 4s | trim 5s | +1.5s | vol 0.7 | even | 3s]]` (the order voice-lab
+    writes them in). A cue row's offset is its `nudge`. The old `[[Sound: words at 1.5s.]]` is the writer's for a placement with none of these."""
+    start = placed.get("at") if nudge is None else nudge
+    parts = [prompt]
+    if placed.get("wait"):
+        parts.append("wait")
+    if placed.get("hold"):
+        parts.append(f"hold {_g(float(placed['hold']))}s")
+    if placed.get("trim"):
+        parts.append(f"trim {_g(float(placed['trim']))}s")
+    if start not in (None, "", 0):
+        parts.append(f"{'+' if float(start) > 0 else '-'}{_g(abs(float(start)))}s")
+    if placed.get("volume") is not None:
+        parts.append(f"vol {_g(float(placed['volume']))}")
+    parts += [str(x) for x in placed.get("also") or []]
+    if placed.get("ring") and len(parts) == 1:
+        parts.append("+0s")  # a note with a bar plays on over what follows: with nothing else to say, it says where it is
+    return f"[[Sound: {' | '.join(parts)}]]"
+
+
+def has_options(placed: dict, nudge: "float | None" = None) -> bool:
+    """Whether a placement needs the options form of the note: it holds one of the keys a Sound note's options set (or starts before its place)."""
+    return any(placed.get(k) not in (None, "", False, []) for k in ("volume", "wait", "hold", "trim", "also", "ring")) or float(placed.get("at") or 0) < 0 or bool(nudge)
 
 
 # --- the check ---------------------------------------------------------------------------------------------------------------------------
@@ -408,10 +498,13 @@ def findings(text: str) -> list[tuple[int, str, str, str]]:
 
 def _timing_findings(row: int, words: str, spoken: bool) -> list[tuple[int, str, str, str]]:
     """What is worth a look in a Pause, At or Fit note: one that gives no time (it stays a plain note), and a Fit with no speech above it."""
-    kind = re.match(r"(pause|at|fit)\s*:", words, re.I)
+    kind = re.match(r"(pause|at|fit|sound)\s*:", words, re.I)
     if not kind:
         return []
     name = kind.group(1).lower()
+    if name == "sound":
+        unknown = sound_options(words.split("|")[1:])["unknown"]
+        return [(row, "sound-option", f"`{unknown[0]}` is not an option of a Sound note, so it is ignored (the options are `+1.5s`, `-0.5s`, `vol 0.7`, `wait`, `hold 4s`, `trim 5s`, `even` and a plain `3s`)", "remove it, or write it as one of those")] if unknown else []
     if name == "pause" and pause_of(words) is None:
         return [(row, "pause-value", f"`[[{words}]]` does not say how long, so it is only a note and adds no silence", "write the seconds: `[[Pause: 3s]]`")]
     if name == "at" and at_of(words) is None:

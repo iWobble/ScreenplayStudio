@@ -335,6 +335,7 @@ def fades(length: float, fade_in: float = 0.0, fade_out: float = 0.0) -> str:
     return ",".join(parts) + "," if parts else ""
 
 
+TRIM_FADE = 1.2  # seconds a trimmed sound effect fades out over (v242): it is cut short, so it is eased out, not chopped
 Piece = tuple[Path, float, float, str, str, float]  # file, seconds into the film, volume, its cut, its filters, its length
 
 
@@ -343,7 +344,7 @@ def _pieces(planned: PlannedShot, silences: list[tuple[float, dict]] | None = No
     goes quiet with the beds through dead air (`silences`, v219), unless it starts with it: the cue's own sound rings out into the silence."""
     effects = [(fx, planned.audio_start + (planned.sfx_at[i] if i < len(planned.sfx_at) else max(fx.at, -planned.audio_start))) for i, fx in enumerate(planned.shot.sfx)]
     return [(p.line.audio, p.start, p.line.volume, _cut(p.line), f"lowpass=f={MUFFLE_HZ}," if p.line.muffled else "", p.line.duration) for p in planned.lines if p.line.audio] + [
-        (fx.audio, at, fx.volume, "", fades(fx.duration, fx.fade_in, fx.fade_out) + _hushed(silences, at, fx.duration), fx.duration) for fx, at in effects
+        (fx.audio, at, fx.volume, f"atrim=end={fx.trim:.4f},asetpts=PTS-STARTPTS," if fx.trim else "", fades(fx.duration, fx.fade_in, max(fx.fade_out, TRIM_FADE) if fx.trim else fx.fade_out) + _hushed(silences, at, fx.duration), fx.duration) for fx, at in effects
     ] + ([(c.video, planned.start, c.volume, clips.audio_cut(c), "", c.duration)] if clips.heard(c := planned.shot.clip) else [])  # the clip's sound, with its picture
 
 

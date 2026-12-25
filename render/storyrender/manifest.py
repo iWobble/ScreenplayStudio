@@ -98,6 +98,7 @@ class Sfx:
     line_share: float | None = None  # …or how far into it, 0–1, when the take has no word timings (an estimate from the text)
     line_nudge: float = 0.0  # seconds later (or earlier, negative) than the word puts it, never before the film starts (v216)
     ring: bool = False  # it rings over (v225): played in full, it never lengthens its beat; it sounds on over the beats after it
+    trim: float | None = None  # plays only this many seconds of the file (v242), and fades out over the last 1.2 s: `duration` is then the smaller of the two
 
 
 @dataclass
@@ -341,6 +342,19 @@ def _on_a_line(raw: dict, where: str) -> dict:
     return out
 
 
+def _trim_of(value, where: str) -> "float | None":
+    """A sound effect's `trim` (seconds of the file that play): None when empty; a number above 0, else refused."""
+    if value in (None, ""):
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        raise ManifestError(f"{where}: trim is a number of seconds (got {value!r})") from None
+    if seconds <= 0:
+        raise ManifestError(f"{where}: trim is above 0 seconds (got {seconds:g})")
+    return seconds
+
+
 def _nudge(value, where: str) -> float:
     """A line's nudge: seconds later (+) or earlier (-) than its place; empty is 0."""
     if value in (None, ""):
@@ -507,8 +521,10 @@ def load(path: Path, *, probe: Callable[[Path], float], need_stills: bool = True
         for j, fx in enumerate(s.get("sfx") or [], 1):
             file = audio_path(fx.get("audio") or "", f"{where} sfx {j}")
             shot.sfx.append(
-                Sfx(file, float(fx.get("at", 0)), float(fx.get("volume", 1)), probe(file), ref=fx.get("id"), fade_in=float(fx.get("fade_in") or 0), fade_out=float(fx.get("fade_out") or 0), ring=fx.get("ring") is True)
+                Sfx(file, float(fx.get("at", 0)), float(fx.get("volume", 1)), probe(file), ref=fx.get("id"), fade_in=float(fx.get("fade_in") or 0), fade_out=float(fx.get("fade_out") or 0), ring=fx.get("ring") is True, trim=_trim_of(fx.get("trim"), f"{where} sfx {j}"))
             )
+            if shot.sfx[-1].trim is not None:
+                shot.sfx[-1].duration = min(shot.sfx[-1].duration, shot.sfx[-1].trim)
             if fx.get("line"):
                 placed = _on_a_line({"line": fx["line"], "at": fx.get("line_at"), "share": fx.get("line_share")}, f"{where} sfx {j}")
                 shot.sfx[-1].line, shot.sfx[-1].line_at, shot.sfx[-1].line_share = placed["line"], placed.get("at"), placed.get("share")

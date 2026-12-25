@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from storyrender import fountain, jobs, script, validate, video_notes
+from storyrender import fountain, jobs, manifest, script, validate, video_notes
 from tests.test_beat_notes import _made
 from tests.test_fountain import casting, run  # noqa: F401  (the fake workspace and the import runner)
 from tests.test_fountain_transitions import _patched, _settle
@@ -376,3 +376,142 @@ def test_a_second_import_fills_the_pause_fit_and_at_fields_of_beats_and_lines_th
     assert patched["id-s-line-01-1"]["nudge"] == 2.0 and patched["id-s-line-01-2"]["nudge"] == 9
     assert patched["id-s-line-01-2"]["fit_seconds"] == 4.0
     assert patched["id-s-beat-01"]["planned_start"] == 90.0 and patched["id-s-beat-01"]["tail_seconds"] == 3.35 and patched["id-s-beat-02"]["hold_seconds"] == 5.0
+
+
+# --- Sound options (v242) ----------------------------------------------------------------------------------------------------------------------
+
+SOUNDS = """Title: Sounds Test
+Credit: Written by
+Author: A Writer
+
+INT. LAB - DAY
+
+[[Pic: A desk.]]
+[[Sound: keyboard-fumble | wait | trim 5s | +1.5s | vol 2]]
+[[Sound: hallway-footsteps | hold 4s | -0.5s | even | 3s]]
+[[Sound: a pot lid clanks at 1.5s.]]
+
+NARRATOR
+First line.
+
+[[Sound: denied-tone | vol 0.7]]
+[[Sound: door-slam | hold 2s]]
+
+NARRATOR
+Second line.
+
+[[Sound: chime | trim 2s]]
+"""
+
+
+def _sound_records(fake) -> dict:
+    return {m["slug"]: m["dataJson"] for m in fake.made if m["entryTypeId"] == "T-sound"}
+
+
+def test_a_negative_offset_starts_the_sound_before_its_place(casting):
+    fake, ctx = casting(SOUNDS)
+    run(ctx)
+    placed = {p["sound"]: p for p in _beats(fake)[0]["sounds"]}
+    assert placed["s-sound-01-2"]["at"] == -0.5 and placed["s-sound-01-1"]["at"] == 1.5  # v240 read only `+`: the `-0.5s` was dropped
+    opts = video_notes.sound_options(["wait", "+1.5s", "-0.5s", "vol 0.7", "hold 4s", "trim 5s", "even", "3s", "loudly"])
+    assert (opts["start"], opts["volume"], opts["wait"], opts["hold"], opts["trim"], opts["also"], opts["unknown"]) == (-0.5, 0.7, True, 4.0, 5.0, ["even", "3s"], ["loudly"])
+
+
+def test_vol_is_the_placements_volume_and_the_library_sound_keeps_its_own(casting):
+    fake, ctx = casting(SOUNDS)
+    run(ctx)
+    assert {p["sound"]: p.get("volume") for p in _beats(fake)[0]["sounds"]}["s-sound-01-1"] == 2.0  # a plain gain in the mix
+    assert all("volume" not in d for d in _sound_records(fake).values())  # the Sound itself is left as it is: a use is not the sound
+
+
+def test_a_sound_with_no_wait_rings_over(casting):
+    fake, ctx = casting(SOUNDS)
+    run(ctx)
+    placed = {p["sound"]: p for p in _beats(fake)[0]["sounds"]}
+    assert "ring" not in placed["s-sound-01-1"] and placed["s-sound-01-1"]["wait"] is True  # waits: it lengthens its beat, and the film waits for it (stored; the render honours it later)
+    assert placed["s-sound-01-2"]["ring"] is True  # no wait: it rings on over what comes after
+    assert "ring" not in placed["s-sound-01-3"] and "wait" not in placed["s-sound-01-3"]  # a plain note, no options: as before
+
+
+def test_hold_is_a_pause_of_that_long_and_the_sound_plays_on(casting):
+    fake, ctx = casting(SOUNDS)
+    run(ctx)
+    lines = _lines(fake)
+    assert _beats(fake)[0]["sounds"][1]["ring"] is True and _beats(fake)[0]["sounds"][1]["hold"] == 4.0  # it plays on
+    assert lines["01-1"]["nudge"] == 4.0  # a hold of 4 s in the head, before the first line
+    assert lines["01-2"]["nudge"] == 2.0  # a hold of 2 s after the first line, before the second
+
+
+def test_trim_plays_that_much_and_fades_out(tmp_path):
+    from storyrender import build
+
+    (tmp_path / "fx.mp3").write_bytes(b"x")
+    (tmp_path / "m.json").write_text(json.dumps({"shots": [{"id": "b01", "hold": 3.0, "lines": [], "sfx": [{"audio": "fx.mp3", "at": 0, "volume": 1.0, "trim": 4.0}, {"audio": "fx.mp3", "at": 0, "volume": 1.0}]}]}))
+    m = manifest.load(tmp_path / "m.json", probe=lambda _p: 8.0, need_stills=False)
+    cut, plain = m.shots[0].sfx
+    assert (cut.trim, cut.duration, plain.trim, plain.duration) == (4.0, 4.0, None, 8.0)  # the smaller of the file and the trim
+    planned = manifest.plan(m).shots[0]
+    pieces = build._pieces(planned)
+    assert pieces[0][3] == "atrim=end=4.0000,asetpts=PTS-STARTPTS," and "afade=t=out:st=2.800:d=1.200," in pieces[0][4] and pieces[0][5] == 4.0
+    assert pieces[1][3] == "" and "afade" not in pieces[1][4]  # a sound with no trim is cut and faded as before
+
+
+def test_trim_is_handed_to_the_render_by_the_pull(tmp_path, monkeypatch):
+    from storyrender import marvin_pull
+
+    def fetch(_creds, _asset, base, ext):
+        base.parent.mkdir(parents=True, exist_ok=True)
+        file = base.with_suffix("." + ext)
+        file.write_bytes(b"x")
+        return file
+
+    monkeypatch.setattr(marvin_pull, "_fetch_asset", fetch)
+    sounds = {"s-sound-01-1": {"slug": "s-sound-01-1", "dataJson": {"audio": "a1", "volume": 0.6}}}
+    placed = [{"sound": "s-sound-01-1", "at": 0.5, "volume": 2.0, "ring": True, "trim": 5.0}, {"sound": "s-sound-01-1", "at": 0}]
+    got = marvin_pull._sound_effects(("http://m", "t"), tmp_path, placed, sounds, lambda e: e["dataJson"], [])
+    assert (got[0]["trim"], got[0]["volume"], got[0]["ring"], got[0]["at"]) == (5.0, 2.0, True, 0.5)  # the use's volume, not the Sound's 0.6
+    assert "trim" not in got[1] and got[1]["volume"] == 0.6  # a use with none is as before
+
+
+def test_a_sound_after_a_line_is_a_cue_at_the_end_of_that_line(casting):
+    fake, ctx = casting(SOUNDS)
+    run(ctx)
+    beat = _beats(fake)[0]
+    assert [p["sound"] for p in beat["sounds"]] == ["s-sound-01-1", "s-sound-01-2", "s-sound-01-3"]  # the three in the head: not the ones after the lines
+    after_first = [c for c in beat["cues"] if c["line"] == "s-line-01-1"]
+    assert [c["sound"] for c in after_first] == ["s-sound-01-4", "s-sound-01-5"] and all(c["word"] == 2 and c["after"] is True for c in after_first)  # "First line.": 2 words
+    assert after_first[0]["volume"] == 0.7 and after_first[0]["ring"] is True and after_first[1]["hold"] == 2.0
+    last = [c for c in beat["cues"] if c["line"] == "s-line-01-2"]
+    assert [c["sound"] for c in last] == ["s-sound-01-6"] and last[0]["trim"] == 2.0 and "tail_seconds" not in beat
+    assert {d["prompt"] for d in _sound_records(fake).values()} >= {"denied-tone", "door-slam", "chime"}
+
+
+def test_a_sound_note_with_options_is_written_back_with_them(casting):
+    fake, ctx = casting(SOUNDS)
+    run(ctx)
+    records = _made(fake)
+    records["sounds"] = {s: {"slug": s, "title": d["prompt"], "dataJson": d} for s, d in _sound_records(fake).items()}
+    text = script.fountain_complete(records)
+    for kept in ("[[Sound: keyboard-fumble | wait | trim 5s | +1.5s | vol 2]]", "[[Sound: hallway-footsteps | hold 4s | -0.5s | even | 3s]]", "[[Sound: denied-tone | vol 0.7]]", "[[Sound: door-slam | hold 2s]]", "[[Sound: chime | trim 2s]]"):
+        assert text.count(kept) == 1, kept
+    assert text.index("First line.") < text.index("[[Sound: denied-tone") < text.index("Second line.") < text.index("[[Sound: chime")  # each after its line
+    assert "[[Nudge" not in text  # the holds are the nudges: written once, as holds
+    again, ctx2 = casting(text)
+    run(ctx2)
+    assert _beats(again)[0]["sounds"] == _beats(fake)[0]["sounds"] and _beats(again)[0]["cues"] == _beats(fake)[0]["cues"]
+    assert {k: v.get("nudge") for k, v in _lines(again).items()} == {k: v.get("nudge") for k, v in _lines(fake).items()}  # the holds come back as the same nudges
+
+
+def test_a_plain_sound_note_exports_as_before(casting):
+    fake, ctx = casting(SOUNDS.replace("[[Sound: keyboard-fumble | wait | trim 5s | +1.5s | vol 2]]\n[[Sound: hallway-footsteps | hold 4s | -0.5s | even | 3s]]\n", ""))
+    run(ctx)
+    records = _made(fake)
+    records["sounds"] = {s: {"slug": s, "title": d["prompt"], "dataJson": d} for s, d in _sound_records(fake).items()}
+    text = script.fountain_complete(records)
+    assert "[[Sound: a pot lid clanks at 1.5s.]]" in text  # a note with no options is written as it always was
+
+
+def test_an_unknown_option_is_said_by_the_check():
+    found = [(f.code, f.level) for f in validate.check(SOUNDS.replace("| even | 3s", "| loudly"))]
+    assert ("sound-option", "look") in found
+    assert not [f for f in validate.check(SOUNDS) if f.code == "sound-option"]

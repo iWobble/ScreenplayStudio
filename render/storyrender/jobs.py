@@ -902,7 +902,7 @@ def _implied(ctx: Context, story: str, story_row: dict, fplan, plan: dict, link:
         for i, cue in enumerate(beat.get("sounds") or [], 1):
             slug = f"{story}-sound-{number}-{i}"
             if slug not in have_sounds:
-                out.append(("sound", (slug, cue["title"], {"story": story, "kind": cue["kind"], "prompt": cue["prompt"], "source": "generated", "status": "draft", **({"volume": cue["volume"]} if cue.get("volume") is not None else {})})))
+                out.append(("sound", (slug, cue["title"], {"story": story, "kind": cue["kind"], "prompt": cue["prompt"], "source": "generated", "status": "draft"})))  # (a `vol` option is the use's, on the placement: the Sound keeps its own level)
     score = f"{story}-score"
     if not str((story_row.get("dataJson") or {}).get("music") or "").strip() and score not in have_sounds:  # a placeholder for the music under the film: delete it if there is no score
         said = " ".join(c.summary for c in fplan.chapters if c.summary)

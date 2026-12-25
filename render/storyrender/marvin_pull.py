@@ -316,7 +316,7 @@ def _cue_sounds(creds, out: Path, beat: dict, sounds: dict, data, missing: list,
     for cue in _cues(beat):
         if not cue.get("sound") or str(cue["line"]) not in heard:
             continue
-        found = _sound_effects(creds, out, [{"sound": cue["sound"], "volume": cue.get("volume"), "ring": cue.get("ring")}], sounds, data, missing)
+        found = _sound_effects(creds, out, [{"sound": cue["sound"], "volume": cue.get("volume"), "ring": cue.get("ring"), "trim": cue.get("trim")}], sounds, data, missing)
         if not found:
             continue
         kind, value = word_place(heard[str(cue["line"])], int(cue.get("word") or 0), after=True)
@@ -439,7 +439,7 @@ def music_of(creds, out: Path, story_data: dict, data) -> dict | None:
 
 def _sound_effects(creds, out: Path, placed, sounds: dict, data, missing: list) -> list[dict]:
     """A beat's `sounds` ([{sound, at, volume, ring}]) as manifest `sfx`: each sound's take downloaded. A sound with no take yet is
-    named in `not_recorded`, like a line with none, and left out. `ring: true` (v225) goes with it: it rings over, never lengthening its beat."""
+    named in `not_recorded`, like a line with none, and left out. `ring: true` (v225) goes with it: it rings over, never lengthening its beat; so does `trim` (v242): the seconds of the take that play."""
     effects = []
     for item in placed if isinstance(placed, list) else []:
         row = sounds.get(str(item.get("sound"))) if isinstance(item, dict) else None
@@ -452,7 +452,7 @@ def _sound_effects(creds, out: Path, placed, sounds: dict, data, missing: list) 
             continue
         file = _fetch_asset(creds, str(d["audio"]), out / "audio" / "sounds" / row["slug"], "mp3")
         volume = item.get("volume") if item.get("volume") is not None else d.get("volume")
-        effects.append({"id": row["slug"], "audio": str(file.relative_to(out)), "at": float(item.get("at") or 0), "volume": float(volume if volume is not None else 0.6), **fades_of(d), **({"ring": True} if item.get("ring") is True else {})})
+        effects.append({"id": row["slug"], "audio": str(file.relative_to(out)), "at": float(item.get("at") or 0), "volume": float(volume if volume is not None else 0.6), **fades_of(d), **({"ring": True} if item.get("ring") is True else {}), **({"trim": float(item["trim"])} if item.get("trim") else {})})
     return effects
 
 

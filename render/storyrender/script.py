@@ -115,7 +115,7 @@ def _nudge_after(value: object, written: list[str]) -> str:
     this is `_nudge`."""
     if value in (None, ""):
         return ""
-    pause = sum(s for n in written if (m := re.fullmatch(r"\[\[(.*)\]\]", n.strip(), re.S)) and (s := video_notes.pause_of(m.group(1))) is not None)
+    pause = sum(video_notes.silence_of(m.group(1)) for n in written if (m := re.fullmatch(r"\[\[(.*)\]\]", n.strip(), re.S)))
     if not pause:
         return _nudge(value)
     try:
@@ -546,6 +546,7 @@ def fountain_complete(records: dict) -> str:
         out += [f"[[Beat {number}. " + " ".join(facts) + "]]" if facts else f"[[Beat {number}.]]", ""]
         changes = _clean(d.get("changes")).replace("]]", "]")
         out += [x for note in (_info_card_note(d), f"[[Changes: {changes}]]" if changes else "") if note for x in (note, "")]  # notes the import reads back
+        written_sounds: list[str] = []  # the Sound notes written with options: one that holds is a pause before the next line (v242)
         for placed in d.get("sounds") if isinstance(d.get("sounds"), list) else []:
             if isinstance(placed, dict) and placed.get("sound"):
                 snd = sounds.get(str(placed["sound"]), {})
@@ -553,15 +554,19 @@ def fountain_complete(records: dict) -> str:
                 if sung:  # the words that were sung go back as lyrics (a line that starts with ~), not as a sound note
                     out += [f"~ {_clean(sung.group(1)).rstrip(' ~').strip()}", ""]
                     continue
-                at = f" at {_seconds(placed.get('at'))}" if _seconds(placed.get("at")) else ""
                 name, prompt = _clean(snd.get("title") or _slug_words(str(placed["sound"]))), _clean(_data(snd).get("prompt"))
+                if video_notes.has_options(placed):  # a sound with options is written with them, as a video script writes it (v242)
+                    written_sounds.append(video_notes.sound_words((prompt or name).rstrip("."), placed))
+                    out += [written_sounds[-1], ""]
+                    continue
+                at = f" at {_seconds(placed.get('at'))}" if _seconds(placed.get("at")) else ""
                 words = prompt if prompt and prompt.lower().startswith(name.lower().rstrip(".")[:40]) else f"{name}. {prompt}".rstrip(". ") + "."
                 out += [f"[[Sound: {words.rstrip('.')}{at}.]]", ""]
         beat_lines = lines_by_beat.get(beat.get("slug", ""), [])
         head_notes, line_notes, kept["end"] = _placed(kept["end"], d.get("fountain"), beat_lines)  # the writer's notes among the lines, back where they stood (v241)
         if head_notes:
             out += ["\n".join(head_notes), ""]
-        pre = [*kept["before"], *kept["after_pic"], *head_notes]  # the notes written since the last line: a Pause among them is part of the next line's nudge (v242)
+        pre = [*kept["before"], *kept["after_pic"], *written_sounds, *head_notes]  # the notes written since the last line: a Pause among them is part of the next line's nudge (v242)
         for line, notes in zip(beat_lines, line_notes, strict=True):
             ld = _data(line)
             spoken = _clean(ld.get("text"))
@@ -570,7 +575,7 @@ def fountain_complete(records: dict) -> str:
                     out += ["\n".join(notes), ""]
                     pre += notes
                 continue
-            notes = video_notes.fit_notes(ld, notes)  # the Fit note after the line: as written while its field agrees (v242)
+            notes = video_notes.fit_notes(ld, notes, kept["end"])  # the Fit note after the line: as written while its field agrees (v242)
             who = _clean(ld.get("speaker")).lower()
             said = next((tokens for name, tokens in deliveries if name == who), [])
             if said:
@@ -584,9 +589,11 @@ def fountain_complete(records: dict) -> str:
             if direction:
                 out.append(f"({direction.rstrip('.').lower()})" if _clean(ld.get("direction")) else f"({direction})")  # a typed direction is lower-cased; the writer's own is as they had it
             words, inline = _speech(ld)
-            out.append(_with_cues(words, [c for c in cue_rows.get(beat.get("slug", ""), []) if isinstance(c, dict) and c.get("line") == line.get("slug")], sounds, by_slug))
+            here = [c for c in cue_rows.get(beat.get("slug", ""), []) if isinstance(c, dict) and c.get("line") == line.get("slug")]
+            out.append(_with_cues(words, [c for c in here if not c.get("after")], sounds, by_slug))
             extra = [x for x in (None if inline else _say("Delivery", ld.get("delivery_text")), _say("Voice", ld.get("voice")), _say("Note", ld.get("take_notes"))) if x]
             out += ([f"[[{' '.join(extra)}]]"] if extra else []) + [""]
+            notes = [*(video_notes.sound_words(_clean(_data(sounds.get(str(c.get("sound")), {})).get("prompt")) or _clean(sounds.get(str(c.get("sound")), {}).get("title")) or str(c.get("sound")), c, nudge=float(c.get("nudge") or 0)) for c in here if c.get("after") and c.get("sound")), *notes]  # a Sound note after its line (v242)
             if notes:
                 out += ["\n".join(notes), ""]
             pre = list(notes)
