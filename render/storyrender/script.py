@@ -223,6 +223,31 @@ def _carried(text: str) -> dict[str, list[str]]:
     return out
 
 
+def _placed(end: list[str], text: object, lines: list[dict]) -> tuple[list[str], list[list[str]], list[str]]:
+    """Where the notes `_carried` put `end` (after the beat's picture and lines) stood: those between the picture and the first line (the beat's
+    head), those after each line (in that line's own text, up to the next element), and the rest. A note is given to one place only, and only
+    when the beat's text still holds it, so nothing is written twice and nothing is lost. A beat whose lines hold no text of their own (made
+    before they did, or in the form) gives every note back in `rest`, which is written after the last line as before (v241)."""
+    pool = list(end)
+
+    def take(notes: list[str]) -> list[str]:
+        got = []
+        for note in notes:
+            if note in pool:
+                pool.remove(note)
+                got.append(note)
+        return got
+
+    texts = [str(_data(ln).get("fountain") or "") for ln in lines]
+    first = next((t for t in texts if t.strip()), "")
+    body = str(text or "").replace("\r\n", "\n")
+    at = body.find(first.strip("\n").split("\n\n")[0]) if first else -1  # the head is the beat's text above its first line's own (its speech)
+    if at < 0:
+        return [], [[] for _ in lines], pool
+    head = take([n for part in _carried(body[:at]).values() for n in part])
+    return head, [take([n for part in _carried(t).values() for n in part]) for t in texts], pool
+
+
 def _heading_line(heading: str, tag: str, scene: dict, when: str = "") -> str:
     """A scene's heading line: `INT. CAPTAIN'S CABIN #2#` when the scene says whether it is inside or outside (its Inside or outside field: the
     other way from what the import reads), else a forced heading (`.CAPTAIN'S CABIN #2#`) as before."""
@@ -485,10 +510,16 @@ def fountain_complete(records: dict) -> str:
                 name, prompt = _clean(snd.get("title") or _slug_words(str(placed["sound"]))), _clean(_data(snd).get("prompt"))
                 words = prompt if prompt and prompt.lower().startswith(name.lower().rstrip(".")[:40]) else f"{name}. {prompt}".rstrip(". ") + "."
                 out += [f"[[Sound: {words.rstrip('.')}{at}.]]", ""]
-        for line in lines_by_beat.get(beat.get("slug", ""), []):
+        beat_lines = lines_by_beat.get(beat.get("slug", ""), [])
+        head_notes, line_notes, kept["end"] = _placed(kept["end"], d.get("fountain"), beat_lines)  # the writer's notes among the lines, back where they stood (v241)
+        if head_notes:
+            out += ["\n".join(head_notes), ""]
+        for line, notes in zip(beat_lines, line_notes, strict=True):
             ld = _data(line)
             spoken = _clean(ld.get("text"))
             if not spoken:
+                if notes:  # a line left out gives its notes to the line before
+                    out += ["\n".join(notes), ""]
                 continue
             who = _clean(ld.get("speaker")).lower()
             said = next((tokens for name, tokens in deliveries if name == who), [])
@@ -506,6 +537,8 @@ def fountain_complete(records: dict) -> str:
             out.append(_with_cues(words, [c for c in cue_rows.get(beat.get("slug", ""), []) if isinstance(c, dict) and c.get("line") == line.get("slug")], sounds, by_slug))
             extra = [x for x in (None if inline else _say("Delivery", ld.get("delivery_text")), _say("Voice", ld.get("voice")), _say("Note", ld.get("take_notes"))) if x]
             out += ([f"[[{' '.join(extra)}]]"] if extra else []) + [""]
+            if notes:
+                out += ["\n".join(notes), ""]
         if kept["end"]:
             out += ["\n".join(kept["end"]), ""]
         first = False
