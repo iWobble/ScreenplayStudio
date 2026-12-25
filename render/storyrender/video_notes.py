@@ -453,8 +453,9 @@ def sound_words(prompt: str, placed: dict, *, nudge: "float | None" = None) -> s
 
 
 def has_options(placed: dict, nudge: "float | None" = None) -> bool:
-    """Whether a placement needs the options form of the note: it holds one of the keys a Sound note's options set (or starts before its place)."""
-    return any(placed.get(k) not in (None, "", False, []) for k in ("volume", "wait", "hold", "trim", "also", "ring")) or float(placed.get("at") or 0) < 0 or bool(nudge)
+    """Whether a placement needs the options form of the note: it holds one of the keys only a note with options sets (a note with a bar always gets
+    `ring` or `wait`, so its `vol` and its offset come with it). A placement with only the keys v240 made (`at`, a `volume`) is written as it always was."""
+    return any(placed.get(k) not in (None, "", False, []) for k in ("ring", "wait", "hold", "trim", "also")) or bool(nudge)
 
 
 # --- the check ---------------------------------------------------------------------------------------------------------------------------

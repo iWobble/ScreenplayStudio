@@ -331,7 +331,7 @@ def test_a_picture_a_screen_note_started_comes_back_as_the_same_beats_from_the_c
     assert [ln["dataJson"]["text"] for held in _made(again)["lines"].values() for ln in held] == ["First line.", "Second line."]
 
 
-def test_a_story_brought_in_before_this_cut_gets_the_new_beat_numbered_after_the_one_before_it(casting, monkeypatch):
+def _brought_in_before(casting, monkeypatch):
     fake, ctx = casting(AFTER_SPEECH)
     with monkeypatch.context() as old:
         old.setattr(fountain, "_SCREEN", re.compile(r"(?!)"))  # the reader of v241: the Screen note is only a note, one beat holds both lines
@@ -339,6 +339,40 @@ def test_a_story_brought_in_before_this_cut_gets_the_new_beat_numbered_after_the
     assert sorted(_beats(fake)) == ["01"]
     _settle(fake)
     fake.patched.clear()
-    done = run(ctx)  # brought in again with this release
+    return fake, ctx
+
+
+def test_a_story_brought_in_before_this_cut_gets_the_new_beat_numbered_after_the_one_before_it(casting, monkeypatch):
+    fake, ctx = _brought_in_before(casting, monkeypatch)
+    done = run(ctx)  # brought in again with this release (the default, Add mode)
     assert sorted(_beats(fake)) == ["01a"]  # the new picture is numbered after the beat before it; beat 01 keeps its number, so nothing after it is renumbered
-    assert "01a" in done["log"] or done["result"]["beats_made"]
+    assert [m["slug"] for m in fake.made if "-line-" in m["slug"]] == ["s-line-01a-1"] and "01a" in done["log"]
+    # the old line "Second line." is still under beat 01, so until it is dealt with the line is there twice: Add mode says so and leaves it
+    assert "not touched in Add mode" in done["log"] and "line 01 2" in done["log"] and not fake.deleted
+
+
+def test_a_refresh_of_a_story_brought_in_before_this_cut_trashes_the_old_line_that_moved(casting, monkeypatch):
+    fake, ctx = _brought_in_before(casting, monkeypatch)
+    done = run(ctx, mode="refresh")
+    assert [m["slug"] for m in fake.made if "-line-" in m["slug"]] == ["s-line-01a-1"]
+    assert "Moved to the Trash" in done["log"] and "line 01 2" in done["log"] and fake.deleted  # nothing was made from the old line: it goes, and the line is spoken once
+
+
+def test_a_screen_or_clip_note_never_reaches_a_picture_a_spoken_word_or_any_field_but_the_texts(casting):
+    from tests.test_video_notes import SCREENS
+
+    for text in (SCREENS, AFTER_SPEECH, SCREENS.replace("[[Pic: A second view.]]\n", "")):
+        fake, ctx = casting(text)
+        run(ctx)
+        spoken = [ln["dataJson"]["text"] for m in fake.made if m["entryTypeId"] == "T-line" for ln in [m]]
+        assert spoken and all("[[" not in t and "Screen" not in t and "Clip" not in t for t in spoken)  # nothing of it is said aloud
+        for m in fake.made:
+            for key, value in m["dataJson"].items():
+                if key not in ("fountain", "fountain_front"):
+                    assert "[[Screen" not in str(value) and "[[Clip" not in str(value), (m["slug"], key)  # nor drawn: the picture words are the writer's own
+        for slug, body in fake.patched:
+            for key, value in body["dataJson"].items():
+                if key not in ("fountain", "fountain_front", "split_plan"):
+                    assert "[[Screen" not in str(value) and "[[Clip" not in str(value), (slug, key)
+        plan = fountain.cut(fountain.parse(text, lines=True), text=text)
+        assert not [b for _c, _n, b in plan.rows() if "[[" in b["picture"] or any("[[" in ln["text"] for ln in b["lines"])]

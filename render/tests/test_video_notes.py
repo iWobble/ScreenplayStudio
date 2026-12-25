@@ -515,3 +515,14 @@ def test_an_unknown_option_is_said_by_the_check():
     found = [(f.code, f.level) for f in validate.check(SOUNDS.replace("| even | 3s", "| loudly"))]
     assert ("sound-option", "look") in found
     assert not [f for f in validate.check(SOUNDS) if f.code == "sound-option"]
+
+
+def test_a_sound_placed_before_this_release_is_written_as_it_always_was_even_with_a_volume_or_an_early_start(casting):
+    fake, ctx = casting(SOUNDS.replace("[[Sound: keyboard-fumble | wait | trim 5s | +1.5s | vol 2]]\n[[Sound: hallway-footsteps | hold 4s | -0.5s | even | 3s]]\n", ""))
+    run(ctx)
+    records = _made(fake)
+    records["sounds"] = {s: {"slug": s, "title": d["prompt"], "dataJson": d} for s, d in _sound_records(fake).items()}
+    for kind in ({"at": 1.5, "volume": 0.5}, {"at": -0.5}, {"at": 0}):
+        records["beats"][0]["dataJson"]["sounds"] = [{"sound": "s-sound-01-1", **kind}]
+        text = script.fountain_complete(records)
+        assert "[[Sound: a pot lid clanks" in text and "|" not in "".join(ln for ln in text.split("\n") if ln.startswith("[[Sound: a pot")), kind
