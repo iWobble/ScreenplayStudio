@@ -12,7 +12,7 @@ from pathlib import Path
 
 from marvin_worker import marvin_api
 
-from . import camera, captions, cards, ffmpeg, formats, numbering
+from . import camera, captions, cards, ffmpeg, formats, numbering, video_notes
 from . import clip as clips
 from . import lines as lines_of
 
@@ -189,7 +189,8 @@ def _pull(story: str, out: Path, creds: tuple[str, str], chosen=None, placeholde
         mixes = _mix_cues(cued, heard, estimated)
         stressed = _emphasis_cues(cued, heard, estimated)
         is_card = cards.is_plain(data(beat))  # it shows a plain card: that is its picture, so it always plays and is never waiting for a still
-        has_still = bool(data(beat).get("still")) or is_card
+        waiting_card = placeholders and not data(beat).get("still") and video_notes.is_captured(data(beat))  # a screenshot or clip not captured yet: a draft shows a labelled card for it
+        has_still = bool(data(beat).get("still")) or is_card or bool(waiting_card)
         clip = clips.from_beat(data(beat), lambda asset: _fetch_asset(creds, asset, out / "video" / "clips" / f"b{number}", "webm"), out, f"beat {number}", notes)  # noqa: B023
         if not spoken and not effects and not data(beat).get("hold_seconds") and not has_still and not clip:
             skipped.append(number)
@@ -242,6 +243,10 @@ def _pull(story: str, out: Path, creds: tuple[str, str], chosen=None, placeholde
             shot["still"] = str(still.relative_to(out))
         elif clip:  # the clip on a plain card in the story's card colour: it needs no still
             shot["still"] = str(cards.make_plain(data(story_row).get("card_color"), out / "stills" / f"b{number}-card.png", size).relative_to(out))
+        elif waiting_card:
+            name, kind = (data(beat).get("clip_name"), "clip") if str(data(beat).get("clip_name") or "").strip() else (data(beat).get("screen"), "screen")
+            shot["still"] = str(cards.make_capture_card(str(name).strip(), kind, str(data(beat).get("capture") or ""), out / "stills" / f"b{number}-capture.png", size).relative_to(out))
+            carded.append(number)
         elif placeholders:
             shot["still"] = str(_placeholder(out / "stills" / f"b{number}-placeholder.png", number, size).relative_to(out))
             carded.append(number)
@@ -311,7 +316,7 @@ def _cue_sounds(creds, out: Path, beat: dict, sounds: dict, data, missing: list,
     for cue in _cues(beat):
         if not cue.get("sound") or str(cue["line"]) not in heard:
             continue
-        found = _sound_effects(creds, out, [{"sound": cue["sound"], "volume": cue.get("volume"), "ring": cue.get("ring")}], sounds, data, missing)
+        found = _sound_effects(creds, out, [{"sound": cue["sound"], "volume": cue.get("volume"), "ring": cue.get("ring"), "trim": cue.get("trim")}], sounds, data, missing)
         if not found:
             continue
         kind, value = word_place(heard[str(cue["line"])], int(cue.get("word") or 0), after=True)
@@ -434,7 +439,7 @@ def music_of(creds, out: Path, story_data: dict, data) -> dict | None:
 
 def _sound_effects(creds, out: Path, placed, sounds: dict, data, missing: list) -> list[dict]:
     """A beat's `sounds` ([{sound, at, volume, ring}]) as manifest `sfx`: each sound's take downloaded. A sound with no take yet is
-    named in `not_recorded`, like a line with none, and left out. `ring: true` (v225) goes with it: it rings over, never lengthening its beat."""
+    named in `not_recorded`, like a line with none, and left out. `ring: true` (v225) goes with it: it rings over, never lengthening its beat; so does `trim` (v242): the seconds of the take that play."""
     effects = []
     for item in placed if isinstance(placed, list) else []:
         row = sounds.get(str(item.get("sound"))) if isinstance(item, dict) else None
@@ -447,7 +452,7 @@ def _sound_effects(creds, out: Path, placed, sounds: dict, data, missing: list) 
             continue
         file = _fetch_asset(creds, str(d["audio"]), out / "audio" / "sounds" / row["slug"], "mp3")
         volume = item.get("volume") if item.get("volume") is not None else d.get("volume")
-        effects.append({"id": row["slug"], "audio": str(file.relative_to(out)), "at": float(item.get("at") or 0), "volume": float(volume if volume is not None else 0.6), **fades_of(d), **({"ring": True} if item.get("ring") is True else {})})
+        effects.append({"id": row["slug"], "audio": str(file.relative_to(out)), "at": float(item.get("at") or 0), "volume": float(volume if volume is not None else 0.6), **fades_of(d), **({"ring": True} if item.get("ring") is True else {}), **({"trim": float(item["trim"])} if item.get("trim") else {})})
     return effects
 
 

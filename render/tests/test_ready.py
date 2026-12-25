@@ -64,6 +64,22 @@ def test_beats_with_nobody_in_them_or_a_cast_that_is_not_a_character():
     assert any(f[0] == "fix" and "s-ghost" in f[2] for f in found)
 
 
+def test_a_captured_beat_needs_no_cast_and_is_said_to_wait_for_its_file():
+    shot = {"number": "1002", "cast": "", "picture": "The sign-in page.", "screen": "login-page"}
+    found = run(beats=[*GOOD["beats"], shot])
+    assert not any("nobody in the cast" in f[2] for f in found)  # a screenshot has nobody in it
+    assert [f for f in found if "wait for a screenshot or clip" in f[2]] == [("look", "Beats", "1 beat wait for a screenshot or clip to be captured (the capture list names each): a draft shows a labelled card, a full render needs the file: 1002")] or any("1002" in f[2] and "wait for a screenshot" in f[2] for f in found)
+    assert not [f for f in run(beats=[*GOOD["beats"], {**shot, "still": "asset-1"}]) if "wait for a screenshot" in f[2]]  # it is there
+
+
+def test_a_take_longer_than_its_fit_is_a_look_and_one_that_fits_is_not():
+    long = {"speaker": "valerie", "voice": "v1", "fit_seconds": 5, "duration_seconds": 6.5}
+    found = run(lines=[long, {**long, "fit_seconds": 8}, {"speaker": "narrator", "voice": "v1"}])
+    said = [f for f in found if "Fit note" in f[2]]
+    assert len(said) == 1 and said[0][0] == "look" and "1 line take longer" in said[0][2] and "6.5 s, fit 5 s" in said[0][2]
+    assert not [f for f in run(lines=[{**long, "duration_seconds": 5.02}]) if "Fit note" in f[2]]  # within a hair
+
+
 def test_expression_and_focus_are_said_to_be_missing_only_as_a_look():
     found = run(beats=[{"number": "1001", "cast": "s-val"}, {"number": "1002", "cast": "s-val", "expression": "x", "focus": "y"}])
     texts = [t for lvl, _, t in found if lvl == "look"]

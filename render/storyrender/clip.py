@@ -7,7 +7,8 @@ The still (with its camera move, its overlay) is the background; the clip is cro
 square or a square, scaled to `size` of the frame's width and set in a corner with a 3% margin and a thin soft border. It plays from the
 shot's picture start and is gone when it ends. Its sound is mixed in from that same point, like a spoken line (the music ducks under it). The shot
 lasts at least as long as the (trimmed) clip. A clip file that is missing or cannot be read is left out, and said so; a bad setting is refused.
-`full` (the clip filling the frame) is reserved: it is not built yet, so it plays as `pip` and says so.
+With the look `full` (v241) the clip is scaled to fit inside the frame and laid across it, centred, with no border, mask, corner or fade: the beat's
+picture (its plain card, for a beat that has nothing else) shows in any bars; `corner`, `shape` and `size` are the pip's and are ignored.
 
 Everything the renderer needs is here: the shape of the settings, how they are checked, the filter graph that lays the clip over a shot, and the
 clip's sound as a piece of the mix. `manifest`, `build` and `marvin_pull` call in at one place each.
@@ -133,9 +134,6 @@ def load(raw: dict, find: Callable[[str], Path], probe: Callable[[Path], float],
     if settings["end"] is not None and settings["end"] > total + TRIM_SLACK:
         raise ClipError(f"{where}: end {settings['end']:g}s is past the end of the {total:.2f}s clip")
     end = min(settings["end"], total) if settings["end"] is not None else None
-    if settings["look"] == "full":
-        notes.append(f"{where}: the clip's full-frame look is not built yet, so it plays in a corner (pip)")
-        settings["look"] = "pip"
     return Clip(
         video=file, duration=(end if end is not None else total) - settings["start"], look=settings["look"], corner=settings["corner"],
         size=settings["size"], shape=settings["shape"], audio=settings["audio"], volume=settings["volume"], start=settings["start"], end=end,
@@ -199,6 +197,12 @@ def video_filter(clip: Clip, index: int, size: tuple[int, int], fps: int, shown:
     part, cropped square from its centre, scaled, framed by a soft border, masked to its shape, faded away over its last moments and laid in its
     corner from the picture's first frame; once it ends the picture shows alone. `shown` is how long the picture is up (a clip that outlasts its
     picture is cut with it)."""
+    if clip.look == "full":
+        width, height = size
+        return ";".join([
+            f"[{index}:v]setpts=PTS-STARTPTS,{trim(clip)}setpts=PTS-STARTPTS,fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=rgba[clipv]",
+            f"{into}format=rgba[clipb];[clipb][clipv]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:format=auto,format=yuv420p{out}",
+        ])  # fmt: skip
     b = box(clip, size)
     side, outer, border = b.side, b.outer, b.border
     centre = outer / 2

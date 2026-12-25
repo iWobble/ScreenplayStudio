@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from . import fountain as F
+from . import video_notes
 
 # findings the import has always shown as warnings and still does not stop for (see `blocking`)
 SOFT = {"capitals-alone", "capitals-above-text", "heading-without-kind"}
@@ -119,16 +120,19 @@ _NO_PICTURE = {"break", "section", "synopsis", "scene", "transition"}  # what a 
 
 
 def _pics_together(text: str) -> list[Finding]:
-    """A Pic note with no picture between it and the one before: both ask for the same picture, and the first one's words are its direction."""
-    out, waiting = [], False
+    """A Pic note with no picture between it and the one before: both ask for the same picture, and the first one's words are its direction. A Screen
+    or Clip note is a picture (v242): a Pic note with one, in either order, is one picture, so the next Pic note is not a second of it."""
+    out, waiting, shown = [], False, False  # shown: a Screen or Clip note since the last picture, still to be joined by a Pic note
     for start, block in F._blocks_at(F._blank_comments(text)):
         said = F._block_elements(block)
         if any(el["t"] == "break" and "direction" in el for el in said):
             if waiting:
                 out.append(Finding(start + 1, "look", "pic-twice", "this Pic note follows another with no picture between them, so it is ignored: the picture takes the first one's direction", "write the picture this note is for between the two, or put its words into the first note and delete this one"))
-            waiting = True
+            waiting, shown = not shown, False
+        elif any(el.get("screen") for el in said):
+            waiting, shown = False, True
         elif not all(el["t"] in _NO_PICTURE for el in said):
-            waiting = False
+            waiting, shown = False, False
     return out
 
 
@@ -273,6 +277,7 @@ def check(text: str) -> list[Finding]:
     out += _invisible(lines)
     plain = F._readable(plain)  # the rest reads the text as it looks, as the import does
     out += _notes(plain)
+    out += [Finding(row, "look", code, problem, fix) for row, code, problem, fix in video_notes.findings(plain)]  # a Screen or Clip that reads nothing, twice, after a speech (v241)
     out += _title(plain)
     stripped = F._NOTE.sub(F._blank_out, F._cues_marked(F._BONEYARD.sub(F._blank_out, F._nudge_marked(plain))))
     found, speakers, lower = _blocks(stripped)

@@ -228,3 +228,151 @@ def test_a_pic_note_never_prints_in_the_script(tmp_path):
     html = made["html"].read_text()
     assert "Pic" not in html and "Medium on Chet" not in html
     assert "VALERIE" in html and "Then hold it." in html  # the speech under a note is still a speech
+
+
+# --- a Screen or Clip note starts its own picture (v242) ---------------------------------------------------------------------------------------
+
+import re  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from storyrender import video_notes  # noqa: E402
+
+AFTER_SPEECH = """Title: Screens
+
+INT. LAB - DAY
+
+[[Pic: A desk.]]
+
+NARRATOR
+First line.
+
+[[Screen: login-page | 5s | cut | The sign-in page.]]
+
+NARRATOR
+Second line.
+"""
+
+
+def _cut_shape(text: str) -> list[tuple]:
+    plan = fountain.cut(fountain.parse(text, lines=True), text=text)
+    return [(n, b["picture"], b.get("direction"), [ln["text"] for ln in b["lines"]]) for _c, n, b in plan.rows()]
+
+
+def test_a_screen_note_starts_a_picture_as_a_pic_note_does():
+    screens = _cut_shape(AFTER_SPEECH)
+    assert [(n, lines) for n, _p, _d, lines in screens] == [("01", ["First line."]), ("02", ["Second line."])]  # the Screen note cut the picture after the first line
+    assert _cut_shape(AFTER_SPEECH.replace("[[Screen: login-page | 5s | cut | The sign-in page.]]", "[[Pic]]")) == screens  # exactly what a Pic note there makes
+    plan = fountain.cut(fountain.parse(AFTER_SPEECH, lines=True), text=AFTER_SPEECH)
+    second = next(b for _c, n, b in plan.rows() if n == "02")
+    assert second["fountain"].lstrip().startswith("[[Screen: login-page") and video_notes.own(second["fountain"])[0]["name"] == "login-page"  # the note is the picture's first line, in its own text
+    clip = AFTER_SPEECH.replace("[[Screen: login-page | 5s | cut | The sign-in page.]]", "[[Clip: demo-run | start: 3s | end: 30s | cut | The pods.]]")
+    assert [n for n, *_ in _cut_shape(clip)] == ["01", "02"]
+
+
+def test_a_pic_note_and_a_screen_note_together_are_one_picture():
+    for pair in ("[[Pic: Close on the page.]]\n[[Screen: login-page | 5s]]", "[[Screen: login-page | 5s]]\n[[Pic: Close on the page.]]", "[[Pic: Close on the page.]]\n\n[[Screen: login-page | 5s]]", "===\n\n[[Screen: login-page | 5s]]"):
+        text = AFTER_SPEECH.replace("[[Screen: login-page | 5s | cut | The sign-in page.]]", pair)
+        shape = _cut_shape(text)
+        assert [n for n, *_ in shape] == ["01", "02"], pair  # one picture, not two
+        if "Pic" in pair:
+            assert shape[1][2] == "Close on the page.", pair
+
+
+def test_a_screen_with_nothing_spoken_before_the_next_heading_is_a_silent_beat_of_its_own(casting):
+    text = """Title: Screens
+
+INT. LAB - DAY
+
+[[Pic: A desk.]]
+
+NARRATOR
+Only line.
+
+[[Pic: The settings page.]]
+[[Screen: settings | 4s | fade | The settings page.]]
+
+INT. CORRIDOR - NIGHT
+
+[[Pic: A long hall.]]
+
+NARRATOR
+Echoes.
+"""
+    shape = _cut_shape(text)
+    assert [(n, d) for n, _p, d, _l in shape] == [("01", "A desk."), ("02", "The settings page."), ("03", "A long hall.")]  # v241 carried the settings page into the next scene's beat and ignored its own Pic
+    assert not [f for f in validate.check(text) if f.code == "pic-twice"]
+    fake, ctx = casting(text)
+    run(ctx)
+    beats = _beats(fake)
+    assert beats["02"]["screen"] == "settings" and beats["02"]["hold_seconds"] == 4.0 and beats["02"]["transition"] == "fade" and "screen" not in beats["03"]
+
+
+def test_a_text_with_no_screen_or_clip_note_cuts_exactly_as_before(monkeypatch):
+    data = Path(__file__).parent / "data"
+    texts = [(data / "devils_shoals.fountain").read_text(encoding="utf-8"), (data / "flash_imported.fountain").read_text(encoding="utf-8"), BROKEN, DIRECTED, re.sub(r"\[\[(?:Screen|Clip):[^\]]*\]\]\n?", "", AFTER_SPEECH)]
+    cut = lambda t: _cut_shape(t)  # noqa: E731
+    now = [cut(t) for t in texts]
+    monkeypatch.setattr(fountain, "_SCREEN", re.compile(r"(?!)"))  # the reader as it was: no note of this kind starts anything
+    assert now == [cut(t) for t in texts]
+
+
+def test_a_picture_a_screen_note_started_comes_back_as_the_same_beats_from_the_complete_script(casting):
+    from tests.test_beat_notes import _made
+
+    fake, ctx = casting(AFTER_SPEECH)
+    run(ctx)
+    records = _made(fake)
+    text = script.fountain_complete(records)
+    again, ctx2 = casting(text)
+    run(ctx2)
+    keys = ("number", "screen", "hold_seconds", "transition", "capture")
+    pick = lambda r: [{k: b["dataJson"].get(k) for k in keys} for b in r["beats"]]  # noqa: E731
+    assert pick(_made(again)) == pick(records) and len(records["beats"]) == 2
+    assert [ln["dataJson"]["text"] for held in _made(again)["lines"].values() for ln in held] == ["First line.", "Second line."]
+
+
+def _brought_in_before(casting, monkeypatch):
+    fake, ctx = casting(AFTER_SPEECH)
+    with monkeypatch.context() as old:
+        old.setattr(fountain, "_SCREEN", re.compile(r"(?!)"))  # the reader of v241: the Screen note is only a note, one beat holds both lines
+        run(ctx)
+    assert sorted(_beats(fake)) == ["01"]
+    _settle(fake)
+    fake.patched.clear()
+    return fake, ctx
+
+
+def test_a_story_brought_in_before_this_cut_gets_the_new_beat_numbered_after_the_one_before_it(casting, monkeypatch):
+    fake, ctx = _brought_in_before(casting, monkeypatch)
+    done = run(ctx)  # brought in again with this release (the default, Add mode)
+    assert sorted(_beats(fake)) == ["01a"]  # the new picture is numbered after the beat before it; beat 01 keeps its number, so nothing after it is renumbered
+    assert [m["slug"] for m in fake.made if "-line-" in m["slug"]] == ["s-line-01a-1"] and "01a" in done["log"]
+    # the old line "Second line." is still under beat 01, so until it is dealt with the line is there twice: Add mode says so and leaves it
+    assert "not touched in Add mode" in done["log"] and "line 01 2" in done["log"] and not fake.deleted
+
+
+def test_a_refresh_of_a_story_brought_in_before_this_cut_trashes_the_old_line_that_moved(casting, monkeypatch):
+    fake, ctx = _brought_in_before(casting, monkeypatch)
+    done = run(ctx, mode="refresh")
+    assert [m["slug"] for m in fake.made if "-line-" in m["slug"]] == ["s-line-01a-1"]
+    assert "Moved to the Trash" in done["log"] and "line 01 2" in done["log"] and fake.deleted  # nothing was made from the old line: it goes, and the line is spoken once
+
+
+def test_a_screen_or_clip_note_never_reaches_a_picture_a_spoken_word_or_any_field_but_the_texts(casting):
+    from tests.test_video_notes import SCREENS
+
+    for text in (SCREENS, AFTER_SPEECH, SCREENS.replace("[[Pic: A second view.]]\n", "")):
+        fake, ctx = casting(text)
+        run(ctx)
+        spoken = [ln["dataJson"]["text"] for m in fake.made if m["entryTypeId"] == "T-line" for ln in [m]]
+        assert spoken and all("[[" not in t and "Screen" not in t and "Clip" not in t for t in spoken)  # nothing of it is said aloud
+        for m in fake.made:
+            for key, value in m["dataJson"].items():
+                if key not in ("fountain", "fountain_front"):
+                    assert "[[Screen" not in str(value) and "[[Clip" not in str(value), (m["slug"], key)  # nor drawn: the picture words are the writer's own
+        for slug, body in fake.patched:
+            for key, value in body["dataJson"].items():
+                if key not in ("fountain", "fountain_front", "split_plan"):
+                    assert "[[Screen" not in str(value) and "[[Clip" not in str(value), (slug, key)
+        plan = fountain.cut(fountain.parse(text, lines=True), text=text)
+        assert not [b for _c, _n, b in plan.rows() if "[[" in b["picture"] or any("[[" in ln["text"] for ln in b["lines"])]

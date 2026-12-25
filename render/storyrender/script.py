@@ -21,7 +21,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import cards, delivery
+from . import cards, delivery, video_notes
 from . import fountain as fountain_mod
 from . import lines as lines_of
 from . import numbering
@@ -109,6 +109,22 @@ def _nudge(value: object) -> str:
     return f"{seconds:g}" if seconds else ""
 
 
+def _nudge_after(value: object, written: list[str]) -> str:
+    """The Nudge note a line needs when the notes written before it (`written`) hold Pause notes: the nudge less what the pauses add up to, so a
+    pause as the writer wrote it and the nudge it became are not written twice (v242). A line with no nudge is given none; without a Pause note
+    this is `_nudge`."""
+    if value in (None, ""):
+        return ""
+    pause = sum(video_notes.silence_of(m.group(1)) for n in written if (m := re.fullmatch(r"\[\[(.*)\]\]", n.strip(), re.S)))
+    if not pause:
+        return _nudge(value)
+    try:
+        left = round(float(value) - pause, 4)
+    except (TypeError, ValueError):
+        return ""
+    return f"{left:g}" if left else ""
+
+
 def _cue(speaker: str, extension: str = "") -> str:
     name = _clean(speaker).replace("-", " ").upper() or "VOICE"  # a handle of several words (a-deep-voice) is the name they make (A DEEP VOICE)
     if extension:
@@ -194,13 +210,14 @@ ambience): one the text holds of these is written again from the records, never 
 _CHARACTER_NOTE = re.compile(r"[A-Z0-9][A-Z0-9 '\u2019.\-]* is \S")  # `[[NARRATOR is Narrator. Role: …]]`, written for each character
 
 
-def _carried(text: str) -> dict[str, list[str]]:
+def _carried(text: str, drop: "str | tuple[str, ...]" = ()) -> dict[str, list[str]]:
     """The writer's own notes a beat's (or the front matter's) text holds that the complete script does not write itself (`[[Sentence: …]]`,
     `[[Silent on purpose: …]]`, a comment), each alone on its line outside a speech, as written and in order, by where they stand: `before` its
     Pic note (or its picture), `after_pic` right under its Pic note, and `end` after its picture and lines. A scene heading, transition, section or
     page break is the export's own and moves nothing."""
     out: dict[str, list[str]] = {"before": [], "after_pic": [], "end": []}
     lines = str(text or "").replace("\r\n", "\n").split("\n")
+    leave = [drop] if isinstance(drop, str) and drop else list(drop)  # `drop`: the first line that is each of these notes is left out (the beat's Screen, Clip and At notes, written again from their fields)
     has_pic = any(fountain_mod._PIC.fullmatch(ln) for ln in lines)
     where, in_speech, start = "before", False, True
     for ln in lines:
@@ -215,11 +232,58 @@ def _carried(text: str) -> dict[str, list[str]]:
             where = "after_pic"
         elif (note := fountain_mod._NOTE_LINE.fullmatch(ln)) and not in_speech:
             words = note["text"].strip()
-            if not (_EXPORTED_NOTE.match(words) or _CHARACTER_NOTE.match(words)):
+            if s in leave:
+                leave.remove(s)
+            elif not (_EXPORTED_NOTE.match(words) or _CHARACTER_NOTE.match(words)):
                 out[where].append(s)
         elif not (fountain_mod._is_scene(s) or fountain_mod._is_transition(s) or s.startswith(("#", "=", "==="))):
             if where == "after_pic" or not has_pic:
                 where = "end"  # the picture's own words or a speech: what follows is after them
+    return out
+
+
+def _placed(end: list[str], text: object, lines: list[dict]) -> tuple[list[str], list[list[str]], list[str]]:
+    """Where the notes `_carried` put `end` (after the beat's picture and lines) stood: those between the picture and the first line (the beat's
+    head), those after each line (in that line's own text, up to the next element), and the rest. A note is given to one place only, and only
+    when the beat's text still holds it, so nothing is written twice and nothing is lost. A beat whose lines hold no text of their own (made
+    before they did, or in the form) gives every note back in `rest`, which is written after the last line as before (v241)."""
+    pool = list(end)
+
+    def take(notes: list[str]) -> list[str]:
+        got = []
+        for note in notes:
+            if note in pool:
+                pool.remove(note)
+                got.append(note)
+        return got
+
+    texts = [str(_data(ln).get("fountain") or "") for ln in lines]
+    first = next((t for t in texts if t.strip()), "")
+    body = str(text or "").replace("\r\n", "\n")
+    at = body.find(first.strip("\n").split("\n\n")[0]) if first else -1  # the head is the beat's text above its first line's own (its speech)
+    if at < 0:
+        return [], [[] for _ in lines], pool
+    head = take([n for part in _carried(body[:at]).values() for n in part])
+    return head, [take([n for part in _carried(t).values() for n in part]) for t in texts], pool
+
+
+_OTHER_ENTRY = re.compile(r"([a-z][a-z0-9_]*): (.*)")
+
+
+def _other_entries(sd: dict) -> list[str]:
+    """The title page entries the import kept in `title_page_other` (`staging_rules: …`, `format: Short Screenplay`) written as title page entries
+    again, a value of several lines continuing on lines indented by four spaces. A `Format:` the story's own format already says is not written twice."""
+    out: list[str] = []
+    written = {k for k in ("world", "format", "music", "platform") if _clean(sd.get(k))} | ({"length"} if _seconds(sd.get("target_seconds")) else set())  # the title page entries written from fields above
+    skipping = False
+    for ln in str(sd.get("title_page_other") or "").split("\n"):
+        m = _OTHER_ENTRY.fullmatch(ln)
+        if m:
+            skipping = m.group(1) in written
+            if not skipping:
+                out.append(f"{m.group(1).replace('_', ' ').capitalize()}: {m.group(2)}")
+        elif ln.strip() and not skipping and out:
+            out.append(f"    {ln.strip()}")
     return out
 
 
@@ -339,6 +403,8 @@ def _transition_line(d: dict, first: bool) -> str:
     """The transition line written before a beat: the writer's own, as it was, while the beat still plays as it says; the plain line for the beat's
     kind once a person has changed it (or set one where the script had none). Words Fountain would not take for a transition are forced with `>`."""
     text, kind = _clean(d.get("transition_text")), _clean(d.get("transition")).lower()
+    if not text and video_notes.is_captured(d):
+        return ""  # a screenshot or clip says its own transition in its note (`[[Screen: name | 6s | fade]]`)
     if kind in _PLAIN_TRANSITION and fountain_mod.transition_kind(text) != kind:
         return "FADE IN:" if first and kind == "fade" else _PLAIN_TRANSITION[kind]
     return text if not text or fountain_mod._is_transition(text) else f"> {text}"
@@ -388,6 +454,7 @@ def fountain_complete(records: dict) -> str:
     if seconds:
         out.append(f"Length: about {seconds}")
     out += _setting_lines(sd)
+    out += _other_entries(sd)  # the title page's own keys the import had no field for, as they were (v241)
     out.append("")
     front = _carried(sd.get("fountain_front"))  # the writer's notes under the title page ([[Production: …]], [[Continuity: …]]), as written
     if any(front.values()):
@@ -413,7 +480,11 @@ def fountain_complete(records: dict) -> str:
         transition = _transition_line(d, first)
         words = _card_words(d)
         shot = _clean(d.get("direction")).replace("]]", "]")
-        kept = _carried(d.get("fountain"))  # the writer's own notes in the beat's text, put back where they stood (v204)
+        screen_note, replaced = video_notes.write(d, d.get("fountain"))  # a screenshot or clip: its note as written while the fields agree, else from the fields (v241)
+        at_note, at_replaced = video_notes.write_at(d, d.get("fountain"), _clean((scenes.get(str(scene_slug)) or {}).get("title") or _slug_words(str(scene_slug or ""))))  # and its planned start (v242)
+        kept = _carried(d.get("fountain"), tuple(x for x in (replaced, at_replaced) if x))  # the writer's own notes in the beat's text, put back where they stood (v204)
+        if at_note:
+            kept["before"].insert(0, at_note)  # right under the scene's heading, where the writer put it
         if not first:
             if not new_chapter and not (shot and not words):
                 out += ["===", ""]  # each beat is its own picture (a chapter heading starts one itself, and so does a Pic note, as the import reads it)
@@ -457,6 +528,8 @@ def fountain_complete(records: dict) -> str:
             picture = "!" + picture  # forced action: a picture that begins like a heading, a cue or a transition is still only a picture
         if kept["before"]:
             out += ["\n".join(kept["before"]), ""]
+        if screen_note:
+            kept["after_pic"].insert(0, screen_note)  # right under the Pic note, where the writer put it
         if shot and not words:  # the Shot direction, as the note that gives it when the Fountain is read again (it starts no second picture)
             out += ["\n".join([f"[[Pic: {shot}]]", *kept["after_pic"]]), ""]
         elif kept["after_pic"]:
@@ -474,6 +547,7 @@ def fountain_complete(records: dict) -> str:
         out += [f"[[Beat {number}. " + " ".join(facts) + "]]" if facts else f"[[Beat {number}.]]", ""]
         changes = _clean(d.get("changes")).replace("]]", "]")
         out += [x for note in (_info_card_note(d), f"[[Changes: {changes}]]" if changes else "") if note for x in (note, "")]  # notes the import reads back
+        written_sounds: list[str] = []  # the Sound notes written with options: one that holds is a pause before the next line (v242)
         for placed in d.get("sounds") if isinstance(d.get("sounds"), list) else []:
             if isinstance(placed, dict) and placed.get("sound"):
                 snd = sounds.get(str(placed["sound"]), {})
@@ -481,15 +555,28 @@ def fountain_complete(records: dict) -> str:
                 if sung:  # the words that were sung go back as lyrics (a line that starts with ~), not as a sound note
                     out += [f"~ {_clean(sung.group(1)).rstrip(' ~').strip()}", ""]
                     continue
-                at = f" at {_seconds(placed.get('at'))}" if _seconds(placed.get("at")) else ""
                 name, prompt = _clean(snd.get("title") or _slug_words(str(placed["sound"]))), _clean(_data(snd).get("prompt"))
+                if video_notes.has_options(placed):  # a sound with options is written with them, as a video script writes it (v242)
+                    written_sounds.append(video_notes.sound_words((prompt or name).rstrip("."), placed))
+                    out += [written_sounds[-1], ""]
+                    continue
+                at = f" at {_seconds(placed.get('at'))}" if _seconds(placed.get("at")) else ""
                 words = prompt if prompt and prompt.lower().startswith(name.lower().rstrip(".")[:40]) else f"{name}. {prompt}".rstrip(". ") + "."
                 out += [f"[[Sound: {words.rstrip('.')}{at}.]]", ""]
-        for line in lines_by_beat.get(beat.get("slug", ""), []):
+        beat_lines = lines_by_beat.get(beat.get("slug", ""), [])
+        head_notes, line_notes, kept["end"] = _placed(kept["end"], d.get("fountain"), beat_lines)  # the writer's notes among the lines, back where they stood (v241)
+        if head_notes:
+            out += ["\n".join(head_notes), ""]
+        pre = [*kept["before"], *kept["after_pic"], *written_sounds, *head_notes]  # the notes written since the last line: a Pause among them is part of the next line's nudge (v242)
+        for line, notes in zip(beat_lines, line_notes, strict=True):
             ld = _data(line)
             spoken = _clean(ld.get("text"))
             if not spoken:
+                if notes:  # a line left out gives its notes to the line before
+                    out += ["\n".join(notes), ""]
+                    pre += notes
                 continue
+            notes = video_notes.fit_notes(ld, notes, kept["end"])  # the Fit note after the line: as written while its field agrees (v242)
             who = _clean(ld.get("speaker")).lower()
             said = next((tokens for name, tokens in deliveries if name == who), [])
             if said:
@@ -497,15 +584,20 @@ def fountain_complete(records: dict) -> str:
             ext, noted = delivery.split_tokens(said)  # a line made before it had these fields: read from the note its beat's picture carries
             ext = _clean(ld.get("extension")) or ext
             direction = _clean(ld.get("direction")) or noted
-            if nudge := _nudge(ld.get("nudge")):
+            if nudge := _nudge_after(ld.get("nudge"), pre):
                 out += [f"[[Nudge: {nudge}]]", ""]  # a paragraph of its own right before the speaker, which the import reads back as the line's
             out.append(_cue(ld.get("speaker") or "", ext) + _dual(ld))  # `NAME ^`: spoken at the same time as the line before (dual dialogue)
             if direction:
                 out.append(f"({direction.rstrip('.').lower()})" if _clean(ld.get("direction")) else f"({direction})")  # a typed direction is lower-cased; the writer's own is as they had it
             words, inline = _speech(ld)
-            out.append(_with_cues(words, [c for c in cue_rows.get(beat.get("slug", ""), []) if isinstance(c, dict) and c.get("line") == line.get("slug")], sounds, by_slug))
+            here = [c for c in cue_rows.get(beat.get("slug", ""), []) if isinstance(c, dict) and c.get("line") == line.get("slug")]
+            out.append(_with_cues(words, [c for c in here if not c.get("after")], sounds, by_slug))
             extra = [x for x in (None if inline else _say("Delivery", ld.get("delivery_text")), _say("Voice", ld.get("voice")), _say("Note", ld.get("take_notes"))) if x]
             out += ([f"[[{' '.join(extra)}]]"] if extra else []) + [""]
+            notes = [*(video_notes.sound_words(_clean(_data(sounds.get(str(c.get("sound")), {})).get("prompt")) or _clean(sounds.get(str(c.get("sound")), {}).get("title")) or str(c.get("sound")), c, nudge=float(c.get("nudge") or 0)) for c in here if c.get("after") and c.get("sound")), *notes]  # a Sound note after its line (v242)
+            if notes:
+                out += ["\n".join(notes), ""]
+            pre = list(notes)
         if kept["end"]:
             out += ["\n".join(kept["end"]), ""]
         first = False

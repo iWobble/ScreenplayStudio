@@ -25,3 +25,67 @@ def test_the_placeholder_is_a_vertical_picture_the_size_of_a_short(tmp_path):
 def test_a_beat_number_with_odd_characters_cannot_break_the_picture(tmp_path):
     card = marvin_pull._placeholder(tmp_path / "x.png", "04a:'\\")
     assert card.is_file() and card.stat().st_size > 0
+
+
+# --- a screenshot or clip that is not captured yet (v241) ---------------------------------------------------------------------------------------
+
+import json  # noqa: E402
+
+from storyrender import cards, manifest  # noqa: E402
+from tests.test_listen_pull import _ROWS, S, _FakeMarvin, marvin  # noqa: E402, F401  (the fake Marvin the pull reads)
+
+
+def _pull_with(marvin, tmp_path, extra, *, placeholders):
+    _FakeMarvin.rows = [*_ROWS, *extra]
+    try:
+        result = marvin_pull.pull(S, tmp_path, creds=(marvin, "tok"), placeholders=placeholders)
+    finally:
+        _FakeMarvin.rows = _ROWS
+    return result, {s["id"]: s for s in json.loads((tmp_path / "manifest.json").read_text())["shots"]}
+
+
+SCREEN = {"slug": f"{S}-beat-04", "dataJson": {"story": S, "number": "04", "screen": "login-page", "capture": "The sign-in page: 100% of the window, \"quoted\".", "hold_seconds": 5}}
+CLIP = {"slug": f"{S}-beat-05", "dataJson": {"story": S, "number": "05", "clip_name": "demo-run", "capture": "The pods coming up.", "hold_seconds": 5}}
+
+
+def test_a_screen_beat_with_no_still_gets_a_card_that_names_the_file_and_what_to_capture(marvin, tmp_path, monkeypatch):
+    drawn = []
+
+    def card(name, kind, words, path, size=cards.SIZE):
+        drawn.append((name, kind, words, size))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+        return path
+
+    monkeypatch.setattr(cards, "make_capture_card", card)
+    result, shots = _pull_with(marvin, tmp_path, [SCREEN, CLIP], placeholders=True)
+    assert [d[:3] for d in drawn] == [("login-page", "screen", 'The sign-in page: 100% of the window, "quoted".'), ("demo-run", "clip", "The pods coming up.")]
+    assert shots["b04"]["still"] == "stills/b04-capture.png" and shots["b05"]["still"] == "stills/b05-capture.png"
+    assert {"04", "05"} <= set(result["placeholders"])  # named, so the draft says a card stands in for them
+
+
+def test_words_with_quotes_colons_and_percent_signs_are_drawn_as_written(tmp_path):
+    pytest.importorskip("PIL")
+    words = "Terminal: \"oc get pods\" at 100% | grep 'Running' -- it's 5:30"
+    path = cards.make_capture_card("login-page", "screen", words, tmp_path / "card.png", (360, 640))
+    from PIL import Image
+
+    image = Image.open(path)
+    assert image.size == (360, 640)
+    assert len({image.getpixel((x, y)) for x in range(0, 360, 6) for y in range(0, 640, 6)}) > 2  # words on a dark card, not a blank one
+    assert cards.make_capture_card("c", "clip", "", tmp_path / "empty.png", (360, 640)).is_file()  # no words: the name and where to save it
+
+
+def test_a_full_render_still_refuses_a_screen_that_is_not_captured(marvin, tmp_path):
+    lines = [{"slug": f"{S}-line-04-1", "dataJson": {"story": S, "beat": f"{S}-beat-04", "speaker": "narrator", "text": "Four.", "audio": "asset-1"}}]
+    result, shots = _pull_with(marvin, tmp_path, [SCREEN, *lines], placeholders=False)
+    assert "still" not in shots["b04"] and "04" not in result["placeholders"]  # no card stands in for it in a full render
+    with pytest.raises(manifest.ManifestError, match="no still"):
+        manifest.load(tmp_path / "manifest.json", probe=lambda _p: 1.0, need_stills=True)
+
+
+def test_a_captured_screen_plays_its_still_and_no_card(marvin, tmp_path, monkeypatch):
+    monkeypatch.setattr(cards, "make_capture_card", lambda *a, **k: pytest.fail("a card was drawn for a screen that is there"))
+    has = {**SCREEN, "dataJson": {**SCREEN["dataJson"], "still": "asset-1"}}
+    result, shots = _pull_with(marvin, tmp_path, [has], placeholders=True)
+    assert shots["b04"]["still"].startswith("stills/b04") and "capture" not in shots["b04"]["still"] and "04" not in result["placeholders"]

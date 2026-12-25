@@ -131,3 +131,97 @@ def test_a_story_with_no_text_of_its_own_and_no_directions_exports_as_before():
     from tests.test_script import RECORDS
 
     assert script.fountain_complete(RECORDS) == (DATA / "records.fountain").read_text(encoding="utf-8")  # as v200 to v203 wrote it
+
+
+# --- notes go back where they stood (v241) ---------------------------------------------------------------------------------------------------
+
+VIDEO = """Title: Typed Notes
+Credit: Written by
+Author: A Writer
+
+INT. LAB - DAY
+
+[[Pic: A desk with a lamp.]]
+A tidy desk under one lamp.
+
+[[Sentence: opens the film]]
+
+NARRATOR
+First line.
+
+[[Terminal: ls | +1s]]
+
+NARRATOR
+Second line.
+
+[[Fit: 3s]]
+[[Slide: loop.txt | +1.5s]]
+
+NARRATOR
+Third line.
+
+[[Compile: done]]
+"""
+
+
+def _order(text: str) -> list[str]:
+    """The writer's own notes and the lines spoken, in the order a text has them."""
+    out: list[str] = []
+    for ln in text.split("\n"):
+        s = ln.strip()
+        if s.startswith("[[") and not s.startswith(("[[Pic", "[[Beat", "[[NARRATOR is", "[[Scene")):
+            out.append(s)
+        elif s.endswith(" line."):
+            out.append(s)
+    return out
+
+
+def test_a_note_after_a_line_is_written_back_after_that_line(casting):
+    fake, ctx = casting(VIDEO)
+    run(ctx)
+    text = script.fountain_complete(_records(fake))
+    assert _order(text) == _order(VIDEO)  # the v240 export put all four after "Third line."
+    assert _order(text).index("[[Terminal: ls | +1s]]") == _order(text).index("First line.") + 1
+
+
+def test_notes_before_the_first_line_stay_in_the_head(casting):
+    fake, ctx = casting(VIDEO)
+    run(ctx)
+    text = script.fountain_complete(_records(fake))
+    at = lambda piece: text.index(piece)  # noqa: E731
+    assert at("[[Beat 01.]]") < at("[[Sentence: opens the film]]") < at("First line.")  # a note under the action and above the first speech: after the picture, before the lines
+    assert text.count("[[Sentence: opens the film]]") == 1
+
+
+def test_a_beat_whose_lines_hold_no_text_writes_its_notes_after_the_last_line_as_before(casting):
+    fake, ctx = casting(VIDEO)
+    run(ctx)
+    records = _records(fake)
+    for held in records["lines"].values():
+        for ln in held:
+            ln["dataJson"].pop("fountain", None)  # a story made before the lines held their own text
+    assert _order(script.fountain_complete(records)) == [
+        "First line.", "Second line.", "Third line.",
+        "[[Sentence: opens the film]]", "[[Terminal: ls | +1s]]", "[[Fit: 3s]]", "[[Slide: loop.txt | +1.5s]]", "[[Compile: done]]",
+    ]  # fmt: skip
+
+
+def test_a_line_set_to_leave_out_hands_its_notes_to_the_line_before(casting):
+    fake, ctx = casting(VIDEO)
+    run(ctx)
+    records = _records(fake)
+    second = records["lines"][next(iter(records["lines"]))][1]
+    second["dataJson"]["text"] = ""  # left out of the film
+    order = _order(script.fountain_complete(records))
+    assert "Second line." not in order
+    assert order[order.index("First line.") + 1 :][:3] == ["[[Terminal: ls | +1s]]", "[[Fit: 3s]]", "[[Slide: loop.txt | +1.5s]]"]  # still between the lines it stood between
+
+
+def test_the_note_order_of_a_video_script_is_the_same_after_the_complete_export(casting):
+    fake, ctx = casting(VIDEO)
+    run(ctx)
+    once = script.fountain_complete(_records(fake))
+    again, ctx = casting(once)
+    run(ctx)
+    twice = script.fountain_complete(_records(again))
+    assert _order(twice) == _order(once) == _order(VIDEO)

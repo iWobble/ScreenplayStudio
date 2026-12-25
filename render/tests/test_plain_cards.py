@@ -292,7 +292,9 @@ def test_a_plain_card_set_to_queued_starts_no_still_and_the_one_beat_workflow_do
     assert {"field": "entry.data.shows", "op": "neq", "value": cards.PLAIN_CARD} in take["conditions"]  # the workflow that spends does not start for it
     assert take["trigger"] == {"type": "event", "event": "entry_updated"} and any(a.get("integration") == "openai_images" for a in take["actions"])
     one = _blueprint("workflow", "screenplay-make-still")["definition"]["actions"]
-    assert [a.get("when") for a in one if a.get("data") == {"status": "queued"}] == [{"field": "entry.data.shows", "op": "neq", "value": cards.PLAIN_CARD}]
+    assert [a.get("when") for a in one if a.get("data") == {"status": "queued"}] == [
+        [{"field": "entry.data.shows", "op": "neq", "value": cards.PLAIN_CARD}, {"field": "entry.data.screen", "op": "shorter_than", "value": 1}, {"field": "entry.data.clip_name", "op": "shorter_than", "value": 1}]  # (and no screenshot or clip, v241)
+    ]
 
 
 # ── readiness and the AI's beat details leave a card alone ────────────────────────────────────────────────────────────────────

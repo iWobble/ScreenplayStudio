@@ -15,7 +15,8 @@ from pathlib import Path
 from marvin_worker import marvin_api
 from marvin_worker.jobs import Context, JobError, job_kind
 
-from . import audio_convert, audio_measure, beat_import, build, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, voices, waveform
+from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
+from . import lines as speech_lines
 from .looks import trash_old_looks
 
 
@@ -901,7 +902,7 @@ def _implied(ctx: Context, story: str, story_row: dict, fplan, plan: dict, link:
         for i, cue in enumerate(beat.get("sounds") or [], 1):
             slug = f"{story}-sound-{number}-{i}"
             if slug not in have_sounds:
-                out.append(("sound", (slug, cue["title"], {"story": story, "kind": cue["kind"], "prompt": cue["prompt"], "source": "generated", "status": "draft", **({"volume": cue["volume"]} if cue.get("volume") is not None else {})})))
+                out.append(("sound", (slug, cue["title"], {"story": story, "kind": cue["kind"], "prompt": cue["prompt"], "source": "generated", "status": "draft"})))  # (a `vol` option is the use's, on the placement: the Sound keeps its own level)
     score = f"{story}-score"
     if not str((story_row.get("dataJson") or {}).get("music") or "").strip() and score not in have_sounds:  # a placeholder for the music under the film: delete it if there is no score
         said = " ".join(c.summary for c in fplan.chapters if c.summary)
@@ -1187,7 +1188,7 @@ def write_beat_details(job: dict, ctx: Context) -> dict:
         raise JobError("limit is a whole number of beats, like 20") from None
     rec = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title"), "_row": e}  # noqa: E731
     beats = sorted((rec(e) for e in _all(ctx.creds, {"entry_type": "beat", "data": {"story": story}})), key=lambda b: numbering.order_key(b.get("number")))
-    waiting = [b for b in beats if str(b.get("picture") or "").strip() and not cards.is_plain(b) and not (str(b.get("expression") or "").strip() and str(b.get("focus") or "").strip())]  # a plain card has no picture to describe
+    waiting = [b for b in beats if str(b.get("picture") or "").strip() and not cards.is_plain(b) and not video_notes.is_captured(b) and not (str(b.get("expression") or "").strip() and str(b.get("focus") or "").strip())]  # a plain card has no picture to describe
     if not waiting:
         return {"result": {"story": story, "written": 0}, "log": "Every beat that says what happens already has its expression and focus. Nothing to write."}
     todo = waiting[:limit]
@@ -1260,6 +1261,10 @@ def check_ready(job: dict, ctx: Context) -> dict:
         row(story_row), worlds=set(everywhere("world")), characters=characters, actors=everywhere("actor"), voices=everywhere("voice"),
         beats=beats, lines=lines, scenes=scenes, sounds=sounds, plan=_plan_of(job.get("args") or {}),
     )
+    held: dict[str, list[dict]] = {}
+    for ln in speech_lines.of_story(_all(ctx.creds, {"entry_type": "speech-line", "data": {"story": story}}), story):
+        held.setdefault(str((ln.get("dataJson") or {}).get("beat")), []).append(ln)
+    found += [("look", "Timing", said) for said in capture.planned_report(beats, held, story_row.get("dataJson") or {}) if not said.endswith("on time")]  # a beat that falls away from its At note (v242)
     counts = {"Characters": len(characters), "beats": len(beats), "lines": len(lines), "scenes": len(scenes), "sounds": len(sounds)}
     when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     text, fixes, looks = ready.report(found, counts, when)
@@ -1267,6 +1272,54 @@ def check_ready(job: dict, ctx: Context) -> dict:
     data["readiness"] = text
     _patch_entry(ctx, story_row, data)
     return {"result": {"story": story, "fix": fixes, "look": looks}, "log": text}
+
+
+@job_kind(
+    "capture-list",
+    description="List the screenshots and clips a story needs (the beats that name one with a Screen or Clip note) as a table in the story's Capture list: the beat, the name to save it as, what to capture, where it falls on the film when the lines are recorded, and whether it is there. A file already in the library under the name `<story>-<name>` (else `<name>`) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Nothing is drawn or spent.",
+    inputs={
+        "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
+        "link": {"type": "string", "required": False, "description": "no: only list, link nothing. Anything else (the default) puts a file of the right name into the beat that needs it"},
+        "dry_run": {"type": "string", "required": False, "description": "yes: write the list but link no file"},
+    },
+    produces=[],
+)
+def capture_list(job: dict, ctx: Context) -> dict:
+    story = story_of(job)
+    args = job.get("args") or {}
+    rows = marvin_api.query(ctx.creds, {"entries": story}, limit=1)
+    if not rows:
+        raise JobError(f"no story “{story}” in this workspace")
+    story_row = rows[0]
+    rec = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title"), "_row": e}  # noqa: E731
+    beats = [rec(e) for e in _all(ctx.creds, {"entry_type": "beat", "data": {"story": story}})]
+    held: dict[str, list[dict]] = {}
+    for ln in speech_lines.of_story(_all(ctx.creds, {"entry_type": "speech-line", "data": {"story": story}}), story):
+        held.setdefault(str((ln.get("dataJson") or {}).get("beat")), []).append(ln)
+    linked, ambiguous, log = 0, [], []
+    if str(args.get("link") or "yes").strip().lower() not in ("no", "false", "0") and not _yes(args.get("dry_run")):
+        for found in capture.rows(beats, held, story_row.get("dataJson") or {}):
+            if found["have"]:
+                continue
+            kind, name = found["kind"], found["name"]
+            how, asset = capture.find_asset(ctx.creds, story, kind, name)
+            if how == "ambiguous":
+                ambiguous.append(name)
+                log.append(f"more than one asset is called {name} (or {story}-{name}): rename the one you mean, nothing was linked for beat {', '.join(found['beats'])}")
+            elif asset:
+                for beat in beats:
+                    if str(beat.get("number")) in found["beats"] and not str(beat.get("clip" if kind == "clip" else "still") or "").strip():
+                        data = {k: v for k, v in beat.items() if k not in ("slug", "title", "_row")}
+                        data["clip" if kind == "clip" else "still"] = asset
+                        _patch_entry(ctx, beat["_row"], data)
+                        beat["clip" if kind == "clip" else "still"] = asset  # the list below says it is there
+                        linked += 1
+                log.append(f"beat {', '.join(found['beats'])}: {name} is the library file {asset}")
+    found = capture.rows(beats, held, story_row.get("dataJson") or {})
+    text = capture.markdown(found, str(story_row.get("title") or story), capture.planned_report(beats, held, story_row.get("dataJson") or {}))
+    _save_story(ctx, story_row, {"capture_list": text})
+    needed = sum(1 for r in found if not r["have"])
+    return {"result": {"story": story, "needed": needed, "have": len(found) - needed, "linked": linked, "ambiguous": ambiguous}, "log": "\n".join([text, *log])}
 
 
 @job_kind(
@@ -1549,6 +1602,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     dry = _yes(args.get("dry_run")) or bool(revision_slug)
     fill: list[tuple[dict, dict]] = []  # chapters that already exist but hold none of the Fountain text or summary yet, with what they should hold
     fountain.attach_source(plan, fplan, story)  # every beat and line made holds its own piece of the text, and the transition written before it
+    video_notes.attach(plan, fplan, story_data)  # and the screenshot or clip its Screen or Clip note names (v241), its Pause, At and Fit notes (v242)
     chapter_summaries = {c.number: c.summary for c in fplan.chapters if c.summary}
     slices = None if fplan.single else fountain.chapter_texts(screenplay, fplan)
     if slices is None and not fplan.single:
@@ -1597,6 +1651,8 @@ def _import_beats(job: dict, ctx: Context) -> dict:
             if beat.get("direction") and not str(data.get("direction") or "").strip():
                 add["direction"] = beat["direction"]  # a Pic note's words reach a beat with no Shot direction; one a person wrote is theirs
             add.update(fountain.notes_to_fill(data, beat.get("fountain") or ""))  # so do its Info card and Changes notes, the same way
+            add.update(video_notes.to_fill({**data, **add}, beat.get("fountain") or ""))  # and its Screen or Clip note (v241)
+            add.update(video_notes.timing_to_fill({**data, **add}, beat, story_data))  # and its At and Pause notes (v242)
             add.update(_cast_for(story, beat, characters, people, data))
         if rec and add:
             link.append((rec, add))
@@ -1610,6 +1666,8 @@ def _import_beats(job: dict, ctx: Context) -> dict:
                 line_add["character"] = _character_slug(story, ln["speaker"], people)  # a line made before lines named their Character gets it
             if line_rec and ln.get("nudge") and (line_rec.get("dataJson") or {}).get("nudge") in (None, ""):
                 line_add["nudge"] = ln["nudge"]  # a `[[Nudge: …]]` note reaches a line with none; one a person set is theirs
+            if line_rec:
+                line_add.update(video_notes.line_to_fill(line_rec.get("dataJson") or {}, beat, i - 1))  # its Pause (with its Nudge) and Fit notes (v242)
             if line_add:
                 link.append((line_rec, line_add))  # one change per record: a PATCH replaces dataJson, so two would undo each other
     rows_by_number = {str(number): beat for _chapter, number, beat in fplan.rows()}
@@ -1716,6 +1774,10 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     filled = {k: meta[k] for k in credits if meta.get(k) and not str(story_data.get(k) or "").strip()}
     settings = {**fountain.story_settings(meta), **({"end_transition": fplan.end_transition} if fplan.end_transition else {})}  # the cards and transitions the script says: the same rule
     filled.update({k: v for k, v in settings.items() if not str(story_data.get(k) or "").strip()})
+    shape = str(meta.get("format") or "").strip().lower()
+    took_shape = shape in formats.SHAPES and not plan["have"]["beats"] and str(story_data.get("format") or "").strip().lower() in ("", formats.DEFAULT_SHAPE)
+    if took_shape:  # the first import only, and only where the person chose no shape (the form's own default is no choice): `Format: wide-16x9` on the title page
+        filled["format"] = shape
     if not str(story_data.get("setting") or "").strip() and "setting" not in filled and (setting := _setting_from(fplan)):
         filled["setting"] = setting  # nothing said where it is set: the first scene's synopsis, else its place; the person's own words replace it
     gaps = _story_gaps({**story_data, **filled})
@@ -1723,14 +1785,16 @@ def _import_beats(job: dict, ctx: Context) -> dict:
         note += "\n\nThe story still lacks: " + "; ".join(gaps) + "."
     if filled.get("setting") and not meta.get("setting"):
         note += f"\n\nSetting taken from the screenplay: “{filled['setting'][:160]}”."
+    if took_shape:
+        note += f"\n\nFormat taken from the title page: {shape} (the film's picture shape; change it in the story's Where it is going)."
     result["story_gaps"] = gaps
     log = summary + "\n\n" + ((report + "\n\n" + note) if report else note)
     if revision_slug:  # a check says what it found and leaves the story as it is
         return {"result": result, "log": log}
     fill_in: dict = {}  # what the import gives the story only where it is still empty
     if not dry:
-        fill_in.update(filled)
-        other = "\n".join(f"{k}: {v}" for k, v in meta.items() if k not in ("title", *credits, *fountain.SETTING_KEYS))
+        fill_in.update({k: v for k, v in filled.items() if k != "format"})
+        other = "\n".join(f"{k}: {v}" for k, v in meta.items() if k not in ("title", *credits, *fountain.SETTING_KEYS, *(("format",) if took_shape else ())))
         if other:
             fill_in["title_page_other"] = other
         if any(t == "sound" and r[0] == f"{story}-score" for t, r in extra):
@@ -1756,7 +1820,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
     try:
         if not dry and "music" not in fill_in and _score_waiting(ctx, story, story_data):
             fill_in["music"] = f"{story}-score"
-        _save_story(ctx, story_row, {"split_plan": split_plan}, fill_in, entry)  # onto the story as it is now: what a person changed while this ran is kept
+        _save_story(ctx, story_row, {"split_plan": split_plan, **({"format": shape} if took_shape and not dry else {})}, fill_in, entry)  # (the shape is put, not filled: the form's default is there already)  # onto the story as it is now: what a person changed while this ran is kept
     except marvin_api.MarvinUnreachable as e:
         raise _LostConnection(wrote, e) from e
     return {"result": result, "log": log}

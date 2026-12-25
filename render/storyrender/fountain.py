@@ -87,6 +87,9 @@ _PIC = re.compile(r"[ \t]*\[\[[ \t]*pic[ \t]*(?::[ \t]*(?P<text>(?:(?!\]\]).)*?)
 """A picture the writer asks for and directs, on a line of its own (`[[Pic: Close on the coin in her fist.]]`, `[[Pic]]`): it starts the next picture
 as a page break does, and its words are that beat's Shot direction. To any other Fountain app it is a note, and ignored."""
 PIC_CHARS = 400  # a direction longer than this is more than a shot: the check says so
+_SCREEN = re.compile(r"[ \t]*\[\[[ \t]*(?:screen|clip)[ \t]*:[ \t]*[^\]\s](?:(?!\]\]).)*?\]\][ \t]*", re.I)
+"""A video script's `[[Screen: name | 6s | …]]` or `[[Clip: name | start: 3s | …]]` on a line of its own (v242): it starts the next picture as a Pic note does
+(with a Pic note right above or below it, the two are one picture), and the beat it starts holds it (see `video_notes`)."""
 
 
 _NUDGE_LINE = re.compile(r"^[ \t]*\[\[[ \t]*nudge[ \t]*:[ \t]*(?P<s>[+-]?(?:\d+(?:\.\d*)?|\.\d+))[ \t]*s?\.?[ \t]*\]\][ \t]*$", re.I | re.M)
@@ -213,6 +216,11 @@ def _pic_of(note: "re.Match[str]") -> "re.Match[str] | None":
     return _alone(note, _PIC)
 
 
+def _screen_of(note: "re.Match[str]") -> "re.Match[str] | None":
+    """The Screen or Clip note a note is, when it stands on a line of its own outside a speech (see `_SCREEN`); None for any other note."""
+    return _alone(note, _SCREEN)
+
+
 def info_card(words: str) -> dict:
     """An Info card note's words as the beat's fields: `label | title | sentence` (a `|` after the second stays in the sentence), one slot alone the
     title. Empty slots are left out; nothing when no slot has words."""
@@ -300,8 +308,8 @@ def notes_to_fill(data: dict, text: str) -> dict:
 
 
 def _notes_out(text: str, gone) -> str:
-    """The text with each note replaced by `gone(note)`, but a Pic note on its own line kept as written: it is the story's, it starts a picture."""
-    return _NOTE.sub(lambda m: m.group() if _pic_of(m) else gone(m), text)
+    """The text with each note replaced by `gone(note)`, but a Pic note (or a Screen or Clip note) on its own line kept as written: it is the story's, it starts a picture."""
+    return _NOTE.sub(lambda m: m.group() if _pic_of(m) or _screen_of(m) else gone(m), text)
 
 
 def _clean(text: str) -> str:
@@ -323,7 +331,7 @@ def _blocks_at(text: str, *, marks: bool = False) -> list[tuple[int, list[str]]]
             cur = []
         elif raw == "  " and cur and _is_character(cur[0]):
             continue
-        elif _PIC.fullmatch(raw):  # a paragraph of its own, even written right above a speaker or action with no blank line
+        elif _PIC.fullmatch(raw) or _SCREEN.fullmatch(raw):  # a paragraph of its own, even written right above a speaker or action with no blank line
             if cur:
                 blocks.append((start, cur))
             blocks.append((n, [raw.strip()]))
@@ -408,6 +416,8 @@ def _block_content(block: list[str]) -> list[dict]:
         return [{"t": "break"}]  # a page break: the next picture starts here (a writer's way to say "new shot" where two actions would be read as one)
     if pic := _PIC.fullmatch(first):
         return [{"t": "break", "direction": " ".join((pic["text"] or "").split())}]
+    if _SCREEN.fullmatch(first):
+        return [{"t": "break", "screen": True}]  # a screenshot or clip is a picture of its own (v242)
     if first.startswith("=") and not first.startswith("=="):
         return []  # a synopsis is a note to the writer
     m = _SECTION.match(first)
@@ -471,6 +481,8 @@ def parse(text: str, *, lines: bool = False) -> list[dict]:
                 if el["t"] == "break" and out and out[-1]["t"] == "break":  # a Pic note and a page break written together are one break
                     if "direction" in el:
                         out[-1].setdefault("direction", el["direction"])  # of two Pic notes together the first is the picture (the check says so)
+                    if el.get("screen"):
+                        out[-1]["screen"] = True  # a Pic note with its Screen note, in either order, is one picture
                     continue
                 out.append({**el, "line": at} if lines else el)
     return out
@@ -824,6 +836,7 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                 at = at if earlier is None else min(at, earlier)
             beat["at"] = at
         carry["held_at"] = None
+        carry["screen"] = False
         scene_first[0] = False
         if carry.get("direction"):
             beat["direction"] = carry["direction"]
@@ -890,17 +903,20 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                     cur["picture"] = ""
                     cur["card"] = {"title": title, "text": more.replace("\n", " ")}
                 fresh_scene = False
-            elif t == "break" and "direction" in el and fresh_scene and cur is not None and not (cur["lines"] or cur["sung"] or cur.get("card")):
-                # a Pic note right under a scene heading directs the heading's own picture: cutting there would leave a picture of the heading alone
-                if el["direction"] and not cur.get("direction"):  # (one already written above the heading came first, and stays)
+            elif t == "break" and ("direction" in el or el.get("screen")) and fresh_scene and cur is not None and not (cur["lines"] or cur["sung"] or cur.get("card")):
+                # a Pic note (or a Screen or Clip note) right under a scene heading directs the heading's own picture: cutting there would leave a picture of the heading alone
+                if el.get("direction") and not cur.get("direction"):  # (one already written above the heading came first, and stays)
                     cur["direction"] = el["direction"]
                 if ln is not None and "at" in cur:
                     cur["at"] = min(cur["at"], ln)  # (one written above the heading, under its section, is the beat's own text too)
             elif t == "break":
                 cur = None
                 fresh_scene = False
-                if "direction" in el:
-                    carry["direction"] = el["direction"] if carry.get("direction") is None else carry["direction"]
+                if el.get("screen"):
+                    carry["screen"] = True  # a screenshot or clip is a picture even when nothing is spoken or shown before the next heading (flushed below)
+                if "direction" in el or el.get("screen"):
+                    if "direction" in el:
+                        carry["direction"] = el["direction"] if carry.get("direction") is None else carry["direction"]
                     if ln is not None and carry["held_at"] is None:
                         carry["held_at"] = ln  # the note is the first line of the picture it starts, so it is in that beat's own text
             elif t == "transition":
@@ -908,6 +924,8 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                 if ln is not None and carry["held_at"] is None:
                     carry["held_at"] = ln
                 cur = None
+        if carry.get("screen"):  # a Screen or Clip with nothing after it in its scene: a silent picture of its own, where the note stands (v242)
+            cur = start(carry.get("direction") or heading_words(here[0]) or "Continues", carry["held_at"], None)
     for b in out:
         if b["notes"] and not b.get("card"):  # (a card has no picture to carry the note: the sheet writes it in the empty cell, see `Plan.sheet`)
             b["picture"] = f"{b['picture']} Delivery: {'; '.join(b['notes'])}."
@@ -1261,7 +1279,7 @@ def beat_cues(beat: dict, story: str, number: str, numbers: dict[int, str]) -> l
         for cue in ln.get("cues") or []:
             entry: dict = {"line": f"{story}-line-{number}-{i}", "word": cue["word"]}
             if cue.get("sound"):
-                k = next((k for k, c in enumerate(sounds, 1) if c.get("line") == i and c.get("word") == cue["word"] and c.get("prompt") == cue["sound"]), None)
+                k = next((k for k, c in enumerate(sounds, 1) if c.get("line") == i and c.get("word") == cue["word"] and c.get("prompt") == cue["sound"] and not c.get("after")), None)
                 if k:
                     entry["sound"] = f"{story}-sound-{number}-{k}"
                     if "ring" in cue:
@@ -1281,12 +1299,18 @@ def beat_cues(beat: dict, story: str, number: str, numbers: dict[int, str]) -> l
                 if overlay is not None and id(overlay) in numbers:
                     entry["pic"] = f"{story}-beat-{numbers[id(overlay)]}"
             out.append(entry)
+        for k, c in enumerate(sounds, 1):  # a Sound note after this line: at the end of its words (v242)
+            if c.get("after") and c.get("line") == i:
+                out.append({"line": f"{story}-line-{number}-{i}", "word": c["word"], "sound": f"{story}-sound-{number}-{k}", "after": True, **({"nudge": c["nudge"]} if c.get("nudge") else {}), **{key: c[key] for key in PLACED if key in c}})
     return out
+
+
+PLACED = ("volume", "ring", "wait", "hold", "trim", "also")  # what a Sound note's options say of a use of the sound (v242): kept on the placement, never on the Sound
 
 
 def own_sounds(beat: dict, story: str, number: str) -> list[dict]:
     """A beat's `sounds`: the sounds its own words call for, placed from its start; a Sound note among a line's words is a cue instead (`beat_cues`)."""
-    return [{"sound": f"{story}-sound-{number}-{i}", "at": c.get("at", 0)} for i, c in enumerate(beat.get("sounds") or [], 1) if "line" not in c]
+    return [{"sound": f"{story}-sound-{number}-{i}", "at": c.get("at", 0), **{k: c[k] for k in PLACED if k in c}} for i, c in enumerate(beat.get("sounds") or [], 1) if "line" not in c]
 
 
 def sound_cues(beat: dict) -> list[dict]:
@@ -1306,7 +1330,10 @@ def sound_cues(beat: dict) -> list[dict]:
         cues.append({"kind": "music", "title": "Sung: " + _short(beat["sung"][0]), "prompt": "Sung, as written: " + " / ".join(beat["sung"]) + (f". {about}" if about else "")})
     seen: set[str] = set()
     on_words = cue_sounds(beat)  # a Sound note among a line's words is that word's (v211): it comes after the beat's own sounds
-    for found in _NOTE.finditer(beat.get("fountain") or ""):  # a note that says `Sound: …` is the writer's own cue: the clearest there is
+    from . import video_notes  # (it reads this module: imported here, not at the top)
+
+    own_text = video_notes.head_of(beat.get("fountain") or "") if beat.get("lines") else beat.get("fountain") or ""  # a Sound note in the head is the beat's; after a line it is that line's
+    for found in _NOTE.finditer(own_text):  # a note that says `Sound: …` is the writer's own cue: the clearest there is
         if not found.group(0).endswith("]]") or _cue_note(found) is not None:
             continue
         note = found.group(0)[2:-2]
@@ -1318,18 +1345,24 @@ def sound_cues(beat: dict) -> list[dict]:
         at = re.search(r"\s+at\s+(\d+(?:\.\d+)?)\s*s$", said)
         if at:
             said = said[: at.start()].rstrip(". ")
-        start = float(at.group(1)) if at else 0.0
-        volume = None
-        for option in options:
-            if later := re.fullmatch(r"\+(\d+(?:\.\d+)?)s", option):  # `+1.5s`: that long after the beat starts
-                start = float(later.group(1))
-            elif loud := re.fullmatch(r"vol(?:ume)?\s+(\d+(?:\.\d+)?)", option, re.I):
-                volume = float(loud.group(1))
+        opts = video_notes.sound_options(options)
+        start = opts["start"] if opts["start"] is not None else float(at.group(1)) if at else 0.0
         if said and said.lower() not in seen:
             seen.add(said.lower())
-            cues.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "at": start, **({"volume": volume} if volume is not None else {})})
-    if seen or on_words:  # the writer named this beat's sounds: what the words might suggest is not added to them
-        return cues + on_words
+            cues.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "at": start, **video_notes.placement_of(opts, bool(options))})
+    after: list[dict] = []
+    for i, ln in enumerate(beat.get("lines") or [], 1):  # a Sound note after a line is that line's, at its end (v242)
+        for words in video_notes.notes_in(video_notes.trailing(ln.get("fountain") or "")):
+            m = _SOUND_NOTE.match(words)
+            if not m:
+                continue
+            said, *options = (x.strip() for x in m.group(1).split("|"))
+            said = said.rstrip(".")
+            opts = video_notes.sound_options(options)
+            if said:
+                after.append({"kind": "effect", "title": _short(said, 3), "prompt": said, "line": i, "word": _words(ln.get("text") or ""), "after": True, **({"nudge": opts["start"]} if opts["start"] else {}), **video_notes.placement_of(opts, bool(options))})
+    if seen or after or on_words:  # the writer named this beat's sounds: what the words might suggest is not added to them
+        return cues + after + on_words
     for sentence in sentences:
         found = []
         m = _SOUND_OF.search(sentence)

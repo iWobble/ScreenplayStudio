@@ -1037,6 +1037,44 @@ def test_a_beat_has_shot_direction_for_fresh_and_older_workspaces_and_the_still_
     assert prompt.count(line) == 1
 
 
+def test_the_capture_fields_are_in_the_beat_type_and_in_the_added_fields():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    own = {f["key"]: f for f in blueprints["beat"]["payload"]["schema_json"]["fields"]}
+    added = blueprints["beat-capture-fields"]
+    assert added["kind"] == "entry_fields" and added["payload"]["entry_type"] == "beat"
+    assert [f["key"] for f in added["payload"]["fields"]] == ["screen", "clip_name", "capture"]
+    assert all(own[f["key"]] == f for f in added["payload"]["fields"])  # the same field an older workspace is given and a fresh install gets
+    assert {f["key"]: (f["type"], f["group"]) for f in added["payload"]["fields"]} == {"screen": ("text", "Capture"), "clip_name": ("text", "Capture"), "capture": ("textarea", "Capture")}
+    assert list(blueprints).index("beat-capture-fields") > list(blueprints).index("beat")
+    assert all(b["kind"] == "entry_fields" or b["kind"] != "entry_fields" for b in blueprints.values())
+
+
+def test_the_capture_list_has_its_field_for_fresh_and_older_workspaces_and_its_workflow():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    own = next(f for f in blueprints["story"]["payload"]["schema_json"]["fields"] if f["key"] == "capture_list")
+    added = blueprints["story-capture-list-field"]
+    assert added["kind"] == "entry_fields" and added["payload"]["entry_type"] == "story" and added["payload"]["fields"] == [own]
+    assert own["type"] == "textarea" and own["readOnly"] is True and own["group"] == "Made by Marvin"
+    flow = blueprints["screenplay-capture-list"]["payload"]["definition"]
+    made = flow["actions"][0]
+    assert flow["trigger"]["type"] == "manual" and [i["name"] for i in flow["trigger"]["inputs"]] == ["story"]
+    assert made["entry_type"] == "job" and made["data"] == {"kind": "capture-list", "args": {"story": "${entry.slug}"}, "status": "queued"}
+    from marvin_worker.jobs import check_args
+
+    check_args("capture-list", {"story": "s"})  # the arguments the workflow sends are the job kind's
+
+
+def test_the_planned_start_and_the_fit_are_fields_for_fresh_and_older_workspaces():
+    blueprints = {b["slug"]: b for b in json.loads(PACKAGE.read_text(encoding="utf-8"))["blueprints"]}
+    for slug, kind, key, group in (("beat-planned-start-field", "beat", "planned_start", "Timing"), ("line-fit-field", "speech-line", "fit_seconds", "Sound")):
+        own = next(f for f in blueprints[kind]["payload"]["schema_json"]["fields"] if f["key"] == key)
+        added = blueprints[slug]
+        assert added["kind"] == "entry_fields" and added["payload"]["entry_type"] == kind and added["payload"]["fields"] == [own]
+        assert own["type"] == "number" and own["group"] == group and own["min"] >= 0
+        assert list(blueprints).index(slug) > list(blueprints).index(kind)
+    assert next(f for f in blueprints["speech-line"]["payload"]["schema_json"]["fields"] if f["key"] == "fit_seconds")["max"] == 120
+
+
 def _redo_writes(slug: str) -> set[str]:
     """The statuses a workflow's Redo answer writes (a step after its Keep / Redo question, when Redo was chosen)."""
     return {

@@ -66,6 +66,8 @@ def test_it_starts_when_the_moving_shot_is_queued_and_a_retry_stands_down_once_i
         {"field": "entry.data.still", "op": "longer_than", "value": 0},
         {"field": "entry.data.shows", "op": "neq", "value": "Plain card"},
         {"field": "entry.data.status", "op": "neq", "value": "queued"},  # take-still fires on every write while its still is queued
+        {"field": "entry.data.screen", "op": "shorter_than", "value": 1},  # a screenshot someone captured is never turned into a moving shot (v241)
+        {"field": "entry.data.clip_name", "op": "shorter_than", "value": 1},
     ]
 
 
