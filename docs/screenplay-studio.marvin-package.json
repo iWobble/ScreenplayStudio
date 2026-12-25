@@ -3,7 +3,7 @@
   "slug": "screenplay-studio",
   "name": "Screenplay Studio",
   "description": "Narrated, illustrated stories made from a screenplay: the world, its actors and the characters they play, scenes, beats, spoken lines, sounds and the worker queue, with the workflows that make the stills, voice and sound takes and the audio cut.",
-  "version": "242",
+  "version": "243",
   "blueprints": [
     {
       "kind": "entry_type",
@@ -6438,9 +6438,42 @@
                           "value": "local"
                         }
                       ]
+                    },
+                    {
+                      "field": "steps.voice.output.rows.0.data.provider",
+                      "op": "eq",
+                      "value": "local"
                     }
                   ]
                 }
+              }
+            },
+            {
+              "kind": "entry",
+              "op": "set_data",
+              "entity_slug": "${entry.slug}",
+              "data": {
+                "status": "draft",
+                "take_notes": "A take of this line is being made by your local voice: nothing is sent to ElevenLabs and nothing waits for your approval. When it is done it shows under Takes on this page (or the line in the timeline) as recorded: listen to it there, then set its Status to In use for the line to play it, or to queued to have it made again. If it could not be made, the take stays a draft with the reason in its Notes."
+              },
+              "when": {
+                "all": [
+                  {
+                    "field": "entry.data.source",
+                    "op": "neq",
+                    "value": "uploaded"
+                  },
+                  {
+                    "field": "entry.data.source",
+                    "op": "neq",
+                    "value": "recorded"
+                  },
+                  {
+                    "field": "steps.voice.output.rows.0.data.provider",
+                    "op": "eq",
+                    "value": "local"
+                  }
+                ]
               }
             }
           ]
@@ -6687,9 +6720,42 @@
                           "value": "local"
                         }
                       ]
+                    },
+                    {
+                      "field": "steps.voice.output.rows.0.data.provider",
+                      "op": "eq",
+                      "value": "local"
                     }
                   ]
                 }
+              }
+            },
+            {
+              "kind": "entry",
+              "op": "set_data",
+              "entity_slug": "${entry.slug}",
+              "data": {
+                "status": "draft",
+                "take_notes": "A take of this line is being made by your local voice: nothing is sent to ElevenLabs and nothing waits for your approval. When it is done it shows under Takes on this page (or the line in the timeline) as recorded: listen to it there, then set its Status to In use for the line to play it, or to queued to have it made again. If it could not be made, the take stays a draft with the reason in its Notes."
+              },
+              "when": {
+                "all": [
+                  {
+                    "field": "entry.data.source",
+                    "op": "neq",
+                    "value": "uploaded"
+                  },
+                  {
+                    "field": "entry.data.source",
+                    "op": "neq",
+                    "value": "recorded"
+                  },
+                  {
+                    "field": "steps.voice.output.rows.0.data.provider",
+                    "op": "eq",
+                    "value": "local"
+                  }
+                ]
               }
             }
           ]
