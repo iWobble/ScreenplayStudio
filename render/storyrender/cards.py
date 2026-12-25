@@ -199,6 +199,47 @@ def make_info(card: dict, path: Path, size: tuple[int, int] = SIZE, icon: Path |
     return path
 
 
+CAPTURE_BACKGROUND = (31, 36, 48)
+CAPTURE_HEAD = {"screen": "SCREENSHOT NEEDED", "clip": "CLIP NEEDED"}
+CAPTURE_WORDS = 600  # what to capture is a sentence or two: more is cut, with an ellipsis, so the card stays a card
+
+
+def make_capture_card(name: str, kind: str, words: str, path: Path, size: tuple[int, int] = SIZE) -> Path:
+    """The labelled card a draft shows for a beat whose screenshot (`kind` "screen") or clip ("clip") has not been captured yet: a dark card with
+    SCREENSHOT NEEDED (or CLIP NEEDED), the name, what to capture as written, and the file name to save it as. Drawn with Pillow, so a quote, a
+    colon or a percent sign in the words is only a character (nothing is escaped for ffmpeg)."""
+    from PIL import Image, ImageDraw
+
+    width, height = size
+    image = Image.new("RGB", size, CAPTURE_BACKGROUND)
+    draw = ImageDraw.Draw(image)
+    unit = min(width, height * 9 / 16)  # type is sized against the narrow side, as the info card's is
+    box = round(min(width * 0.84, unit * 0.92))
+    saved = f"{name}.png" if kind == "screen" else f"{name}.webm (or .mp4)"
+    said = " ".join(str(words or "").split())
+    if len(said) > CAPTURE_WORDS:
+        said = said[: CAPTURE_WORDS - 1].rstrip() + "…"
+    parts = [
+        (CAPTURE_HEAD.get(kind, "NEEDED"), _font("bold", round(unit * 0.04)), (240, 180, 80)),
+        (name, _font("bold", round(unit * 0.07)), (255, 255, 255)),
+        (said, _font("regular", round(unit * 0.042)), (210, 214, 224)),
+        (f"save as {saved}", _font("regular", round(unit * 0.036)), (140, 148, 168)),
+    ]
+    gap = round(unit * 0.04)
+    laid = [(font, colour, _wrapped(draw, text, font, box)) for text, font, colour in parts if text]
+    total = sum(len(lines) * round(font.size * 1.3) for font, _c, lines in laid) + gap * max(0, len(laid) - 1)
+    y = height / 2 - total / 2
+    for font, colour, lines in laid:
+        for line in lines:
+            if line:
+                draw.text((width / 2, y), line, font=font, fill=colour, anchor="ma")
+            y += round(font.size * 1.3)
+        y += gap
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+    return path
+
+
 # --- the plain card: a beat that shows the story's card colour in place of a picture -----------------------------------------------------------
 # A beat whose `shows` says so is a card in the film (THREE YEARS LATER, a chapter's title, THE END): the story's `card_color` fills the frame and the
 # beat's card words (the `info_*` fields) sit on it in the story's `card_text_color`; with no words it is a blank hold. It is a beat like any other, so
