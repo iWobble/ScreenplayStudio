@@ -48,6 +48,13 @@ def test_a_screen_note_reads_name_seconds_transition_words_and_keeps_its_other_p
     assert video_notes.screen_of("Screen: a | dissolve | 2s | w")["transition"] == "dissolve"  # (dissolve is Studio's own word for the look)
 
 
+def test_the_parts_after_the_name_may_come_in_any_order_until_the_words_begin():
+    for body in ("Screen: a | 6s | fade | the page", "Screen: a | fade | 6s | the page", "Screen: a | the page | 6s | fade"):
+        note = video_notes.screen_of(body)
+        assert (note["seconds"], note["transition"]) == ((6.0, "fade") if "the page |" not in body else (None, "")), body  # what follows the words is words
+        assert "the page" in note["words"]
+
+
 def test_a_bar_written_with_a_backslash_stays_in_the_words():
     note = video_notes.screen_of(r"Screen: shell | 4s | cut | oc get pods \| grep Running | stage: left")
     assert note["words"] == "oc get pods | grep Running" and note["extras"] == ["stage: left"]

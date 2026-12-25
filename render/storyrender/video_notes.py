@@ -58,9 +58,9 @@ def _read(kind: str, body: str) -> "dict | None":
             note["extras"].append(part)
         elif part.lower() in _TRANSITIONS and not note["transition"] and not free:
             note["transition"] = part.lower()
-        elif kind == "screen" and note["seconds"] is None and not free and not note["transition"] and (value := _seconds(part)) is not None:
+        elif kind == "screen" and note["seconds"] is None and not free and (value := _seconds(part)) is not None:
             note["seconds"] = value
-        elif kind == "screen" and note["seconds"] is None and not free and not note["transition"] and re.fullmatch(r"[\d.]+\s*[a-z]*", part, re.I):
+        elif kind == "screen" and note["seconds"] is None and not free and re.fullmatch(r"[\d.]+\s*[a-z]*", part, re.I):
             note["bad"].append(part)  # looks like a length (`12`, `12 sec`) and is not `12s`: said by the check, kept as words
             free.append(part)
         else:
