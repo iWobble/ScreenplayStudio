@@ -96,13 +96,13 @@ def test_only_the_first_screen_of_a_head_is_read_and_the_check_names_the_second(
     assert not [f for f in validate.check(SCREENS) if f.code.startswith(("screen-", "clip-"))]
 
 
-def test_a_screen_after_a_speech_is_only_a_note_and_the_check_says_so(casting):
-    text = SCREENS.replace("NARRATOR\nFirst line.\n", "NARRATOR\nFirst line.\n\n[[Screen: late | 3s]]\n")
+def test_a_screen_after_a_speech_starts_its_own_picture_and_the_check_has_nothing_to_say(casting):
+    text = SCREENS.replace("NARRATOR\nFirst line.\n", "NARRATOR\nFirst line.\n\n[[Screen: late | 3s]]\n\nNARRATOR\nBetween.\n")
     fake, ctx = casting(text)
     run(ctx)
-    assert "screen" in _beats(fake)[0] and _beats(fake)[0]["screen"] == "login-page"
-    assert [f.code for f in validate.check(text) if f.code.startswith("screen-")] == ["screen-after-speech"]
-    assert all(f.level == "look" for f in validate.check(text))
+    beats = _beats(fake)
+    assert [b.get("screen") or b.get("clip_name") for b in beats] == ["login-page", "late", "demo-run"]  # v241 left it a note of the line above; it is a picture of its own now
+    assert not [f for f in validate.check(text) if f.code == "screen-after-speech"]
     bad = SCREENS.replace("start: 3s | end: 30s", "start: 30s | end: 3s")
     assert [(f.code, f.level) for f in validate.check(bad) if f.code.startswith("clip-")] == [("clip-trim", "look")]
     unread = SCREENS.replace("[[Screen: login-page |", "[[Screen: |")

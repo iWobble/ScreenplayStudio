@@ -164,7 +164,7 @@ Voices are Voice records (ElevenLabs or local). A Character's voice is set in th
 
 ### Video notes: `[[Screen: …]]` and `[[Clip: …]]` (v241)
 
-A beat that shows a screenshot or a screen recording a person captures, not a picture the film draws. Write the note right under the picture's `[[Pic: …]]` note (a Screen or Clip note starts no picture of its own: after a speech it is that line's note, and the check says so):
+A beat that shows a screenshot or a screen recording a person captures, not a picture the film draws. A Screen or Clip note on a line of its own **starts a picture** as a `[[Pic: …]]` note does (v242; in v241 one after a speech was only that line's note): write it under the picture's Pic note (the two are one picture, in either order), or alone where the screen comes in. A Screen with nothing spoken before the next scene heading is a silent beat of its own. Two with nothing between them are one picture, and the check says only the first is read (`screen-twice`):
 
 - `[[Screen: login-page | 6s | fade | The sign-in page, with the logo. | stage: off]]`: the name the file is saved as (no extension), how long (`6s`: the least the beat lasts), `cut`, `fade` or `dissolve` into it, what to capture, and `stage:` (kept inside the note, read by nothing yet). Everything after the name is optional and may come in any order; a bar inside the words is written `\|`.
 - `[[Clip: demo-run | start: 3s | end: 30s | cut | The pods coming up.]]`: the same for a moving clip, with its trim; it plays across the whole frame with its own sound off, and the beat lasts as long as it.

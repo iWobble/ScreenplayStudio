@@ -87,6 +87,9 @@ _PIC = re.compile(r"[ \t]*\[\[[ \t]*pic[ \t]*(?::[ \t]*(?P<text>(?:(?!\]\]).)*?)
 """A picture the writer asks for and directs, on a line of its own (`[[Pic: Close on the coin in her fist.]]`, `[[Pic]]`): it starts the next picture
 as a page break does, and its words are that beat's Shot direction. To any other Fountain app it is a note, and ignored."""
 PIC_CHARS = 400  # a direction longer than this is more than a shot: the check says so
+_SCREEN = re.compile(r"[ \t]*\[\[[ \t]*(?:screen|clip)[ \t]*:[ \t]*[^\]\s](?:(?!\]\]).)*?\]\][ \t]*", re.I)
+"""A video script's `[[Screen: name | 6s | …]]` or `[[Clip: name | start: 3s | …]]` on a line of its own (v242): it starts the next picture as a Pic note does
+(with a Pic note right above or below it, the two are one picture), and the beat it starts holds it (see `video_notes`)."""
 
 
 _NUDGE_LINE = re.compile(r"^[ \t]*\[\[[ \t]*nudge[ \t]*:[ \t]*(?P<s>[+-]?(?:\d+(?:\.\d*)?|\.\d+))[ \t]*s?\.?[ \t]*\]\][ \t]*$", re.I | re.M)
@@ -213,6 +216,11 @@ def _pic_of(note: "re.Match[str]") -> "re.Match[str] | None":
     return _alone(note, _PIC)
 
 
+def _screen_of(note: "re.Match[str]") -> "re.Match[str] | None":
+    """The Screen or Clip note a note is, when it stands on a line of its own outside a speech (see `_SCREEN`); None for any other note."""
+    return _alone(note, _SCREEN)
+
+
 def info_card(words: str) -> dict:
     """An Info card note's words as the beat's fields: `label | title | sentence` (a `|` after the second stays in the sentence), one slot alone the
     title. Empty slots are left out; nothing when no slot has words."""
@@ -300,8 +308,8 @@ def notes_to_fill(data: dict, text: str) -> dict:
 
 
 def _notes_out(text: str, gone) -> str:
-    """The text with each note replaced by `gone(note)`, but a Pic note on its own line kept as written: it is the story's, it starts a picture."""
-    return _NOTE.sub(lambda m: m.group() if _pic_of(m) else gone(m), text)
+    """The text with each note replaced by `gone(note)`, but a Pic note (or a Screen or Clip note) on its own line kept as written: it is the story's, it starts a picture."""
+    return _NOTE.sub(lambda m: m.group() if _pic_of(m) or _screen_of(m) else gone(m), text)
 
 
 def _clean(text: str) -> str:
@@ -323,7 +331,7 @@ def _blocks_at(text: str, *, marks: bool = False) -> list[tuple[int, list[str]]]
             cur = []
         elif raw == "  " and cur and _is_character(cur[0]):
             continue
-        elif _PIC.fullmatch(raw):  # a paragraph of its own, even written right above a speaker or action with no blank line
+        elif _PIC.fullmatch(raw) or _SCREEN.fullmatch(raw):  # a paragraph of its own, even written right above a speaker or action with no blank line
             if cur:
                 blocks.append((start, cur))
             blocks.append((n, [raw.strip()]))
@@ -408,6 +416,8 @@ def _block_content(block: list[str]) -> list[dict]:
         return [{"t": "break"}]  # a page break: the next picture starts here (a writer's way to say "new shot" where two actions would be read as one)
     if pic := _PIC.fullmatch(first):
         return [{"t": "break", "direction": " ".join((pic["text"] or "").split())}]
+    if _SCREEN.fullmatch(first):
+        return [{"t": "break", "screen": True}]  # a screenshot or clip is a picture of its own (v242)
     if first.startswith("=") and not first.startswith("=="):
         return []  # a synopsis is a note to the writer
     m = _SECTION.match(first)
@@ -471,6 +481,8 @@ def parse(text: str, *, lines: bool = False) -> list[dict]:
                 if el["t"] == "break" and out and out[-1]["t"] == "break":  # a Pic note and a page break written together are one break
                     if "direction" in el:
                         out[-1].setdefault("direction", el["direction"])  # of two Pic notes together the first is the picture (the check says so)
+                    if el.get("screen"):
+                        out[-1]["screen"] = True  # a Pic note with its Screen note, in either order, is one picture
                     continue
                 out.append({**el, "line": at} if lines else el)
     return out
@@ -824,6 +836,7 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                 at = at if earlier is None else min(at, earlier)
             beat["at"] = at
         carry["held_at"] = None
+        carry["screen"] = False
         scene_first[0] = False
         if carry.get("direction"):
             beat["direction"] = carry["direction"]
@@ -890,17 +903,20 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                     cur["picture"] = ""
                     cur["card"] = {"title": title, "text": more.replace("\n", " ")}
                 fresh_scene = False
-            elif t == "break" and "direction" in el and fresh_scene and cur is not None and not (cur["lines"] or cur["sung"] or cur.get("card")):
-                # a Pic note right under a scene heading directs the heading's own picture: cutting there would leave a picture of the heading alone
-                if el["direction"] and not cur.get("direction"):  # (one already written above the heading came first, and stays)
+            elif t == "break" and ("direction" in el or el.get("screen")) and fresh_scene and cur is not None and not (cur["lines"] or cur["sung"] or cur.get("card")):
+                # a Pic note (or a Screen or Clip note) right under a scene heading directs the heading's own picture: cutting there would leave a picture of the heading alone
+                if el.get("direction") and not cur.get("direction"):  # (one already written above the heading came first, and stays)
                     cur["direction"] = el["direction"]
                 if ln is not None and "at" in cur:
                     cur["at"] = min(cur["at"], ln)  # (one written above the heading, under its section, is the beat's own text too)
             elif t == "break":
                 cur = None
                 fresh_scene = False
-                if "direction" in el:
-                    carry["direction"] = el["direction"] if carry.get("direction") is None else carry["direction"]
+                if el.get("screen"):
+                    carry["screen"] = True  # a screenshot or clip is a picture even when nothing is spoken or shown before the next heading (flushed below)
+                if "direction" in el or el.get("screen"):
+                    if "direction" in el:
+                        carry["direction"] = el["direction"] if carry.get("direction") is None else carry["direction"]
                     if ln is not None and carry["held_at"] is None:
                         carry["held_at"] = ln  # the note is the first line of the picture it starts, so it is in that beat's own text
             elif t == "transition":
@@ -908,6 +924,8 @@ def _beats_for(scenes: list[Scene], names: dict[str, str], carry: "dict | None" 
                 if ln is not None and carry["held_at"] is None:
                     carry["held_at"] = ln
                 cur = None
+        if carry.get("screen"):  # a Screen or Clip with nothing after it in its scene: a silent picture of its own, where the note stands (v242)
+            cur = start(carry.get("direction") or heading_words(here[0]) or "Continues", carry["held_at"], None)
     for b in out:
         if b["notes"] and not b.get("card"):  # (a card has no picture to carry the note: the sheet writes it in the empty cell, see `Plan.sheet`)
             b["picture"] = f"{b['picture']} Delivery: {'; '.join(b['notes'])}."

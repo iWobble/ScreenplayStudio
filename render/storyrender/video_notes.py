@@ -461,38 +461,40 @@ def has_options(placed: dict, nudge: "float | None" = None) -> bool:
 
 
 def findings(text: str) -> list[tuple[int, str, str, str]]:
-    """What is worth a look in the Screen and Clip notes of a Fountain text: (line, code, problem, fix). Each picture's notes are read as the
-    import reads them: one standing in the picture's head is the picture's (the first of them), one after a speech is that line's note and starts
-    nothing."""
+    """What is worth a look in the Screen and Clip notes of a Fountain text: (line, code, problem, fix). A Screen or Clip note starts a picture as a
+    Pic note does (v242); two with nothing between them are one picture, and only the first is read."""
     out: list[tuple[int, str, str, str]] = []
     lines = F._normal(text).split("\n")
-    heads, spoken, in_paragraph = 0, False, False  # in_paragraph: a text line has been seen in this paragraph
+    group, spoken, in_paragraph = None, False, False  # group: the kind of break note ("pic" or "screen") with no picture content since; spoken: a speech in this picture
     for n, ln in enumerate(lines):
         s = ln.strip()
         if not s:
             in_paragraph = False
             continue
         if F._PIC.fullmatch(ln):
-            heads, spoken = 0, False
+            group, spoken = group or "pic", False
             continue
         if F._NOTE_LINE.fullmatch(ln):
             words = F._NOTE_LINE.fullmatch(ln)["text"].strip()
             out += _timing_findings(n + 1, words, spoken)
             m = _NOTE.fullmatch(words)
             if m:
-                out += _judge(n + 1, m.group(1).lower(), m.group(2), spoken, heads)
-                heads += 0 if spoken or not _read(m.group(1).lower(), m.group(2)) else 1
+                out += _judge(n + 1, m.group(1).lower(), m.group(2), group == "screen")
+                if _read(m.group(1).lower(), m.group(2)):
+                    group, spoken = "screen", False
             continue
         if in_paragraph:
             continue
         in_paragraph = True  # the paragraph's first line of text says what the paragraph is
         following = lines[n + 1] if n + 1 < len(lines) else ""
-        if re.fullmatch(r"={3,}", s) or F._is_scene(s) or s.startswith("#") or F._is_transition(s):
-            heads, spoken = 0, False
+        if re.fullmatch(r"={3,}", s):
+            group, spoken = group or "pic", False
+        elif F._is_scene(s) or s.startswith("#") or F._is_transition(s):
+            group, spoken = None, False
         elif F._is_character(s) and following.strip() and not F._NOTE_LINE.fullmatch(following):
-            spoken = True
-        elif spoken:
-            heads, spoken = 0, False  # action after a speech is a picture of its own
+            group, spoken = None, True
+        else:
+            group, spoken = None, False  # action: the picture's words (after a speech, a picture of its own)
     return out
 
 
@@ -516,7 +518,7 @@ def _timing_findings(row: int, words: str, spoken: bool) -> list[tuple[int, str,
     return []
 
 
-def _judge(row: int, kind: str, body: str, spoken: bool, heads: int) -> list[tuple[int, str, str, str]]:
+def _judge(row: int, kind: str, body: str, again: bool) -> list[tuple[int, str, str, str]]:
     name = kind.capitalize()
     note = _read(kind, body)
     if note is None:
@@ -524,8 +526,6 @@ def _judge(row: int, kind: str, body: str, spoken: bool, heads: int) -> list[tup
     out = [(row, f"{kind}-unread", f"`{bad}` is not a length of time in this [[{name}: note, so it is read as words", "write a length as seconds: `6s` (a clip: `start: 3s | end: 30s`)") for bad in note["bad"]]
     if kind == "clip" and note["start"] is not None and note["end"] is not None and note["end"] <= note["start"]:
         out.append((row, "clip-trim", f"the clip ends at {_g(note['end'])}s, not after it starts at {_g(note['start'])}s", "write the end after the start: `start: 3s | end: 30s`"))
-    if spoken:
-        out.append((row, "screen-after-speech", f"this [[{name}: note follows a speech, so it is that line's note and starts no picture", "put a `[[Pic]]` note above it, or move it above the speech it belongs to"))
-    elif heads:
-        out.append((row, "screen-twice", f"this [[{name}: note is a second one in the same picture, so only the first is read", "keep one per picture, or start the next picture with a `[[Pic]]` note"))
+    if again:
+        out.append((row, "screen-twice", f"this [[{name}: note follows another with nothing between them, so they are one picture and only the first is read", "keep one per picture, or put the picture's words (a line, an action) between them"))
     return out
