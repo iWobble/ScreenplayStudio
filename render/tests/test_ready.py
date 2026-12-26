@@ -13,7 +13,7 @@ GOOD = dict(
         {"slug": "s-nar", "title": "Narrator", "speaker": "narrator", "presence": "voice only", "voice": "v1"},
     ],
     actors={"sarah": {}},
-    voices={"v1": {"elevenlabs_voice_id": "abc"}},
+    voices={"v1": {"voice_id": "abc"}},
     beats=[{"number": "1001", "cast": "s-val", "expression": "braces", "focus": "chart", "scene": "sc1"}],
     lines=[{"speaker": "valerie", "voice": "v1"}, {"speaker": "narrator", "voice": "v1"}],
     scenes=[{"slug": "sc1", "place": "Cabin", "set_dressing": "lantern"}],
@@ -46,7 +46,7 @@ def test_a_speaker_with_no_voice_or_a_voice_without_an_elevenlabs_id_blocks():
     narrator = {"slug": "s-nar", "title": "Narrator", "speaker": "narrator", "presence": "voice only"}
     found = run(characters=[GOOD["characters"][0], narrator])
     assert ("fix", "Voices", "Narrator speaks 1 line but has no voice: nothing can be recorded") in found
-    found = run(voices={"v1": {"elevenlabs_voice_id": ""}})
+    found = run(voices={"v1": {"voice_id": ""}})
     assert any("has no ElevenLabs id" in f[2] for f in found)
     found = run(voices={})
     assert any("is not in this workspace" in f[2] for f in found)
@@ -184,7 +184,7 @@ def test_the_lines_still_to_record_are_counted_against_the_characters_left_and_a
 
 
 def test_a_library_voice_is_refused_on_a_free_plan_only():
-    voices = {"v1": {"elevenlabs_voice_id": "abc", "category": "professional"}}
+    voices = {"v1": {"voice_id": "abc", "category": "professional"}}
     free = run(voices=voices, plan={"tier": "free", "characters_left": "10000"})
     assert ("fix", "Voices", "the free ElevenLabs plan refuses library voices when a recording is asked for: v1") in free
     assert not [f for f in run(voices=voices, plan={"tier": "creator", "characters_left": "10000"}) if "library voices" in f[2]]
@@ -250,7 +250,7 @@ def test_the_storys_fade_counts_for_every_beat_that_sets_none_and_the_two_ends_o
 def test_a_local_voice_needs_no_elevenlabs_id_only_a_clone_that_is_ready():
     ready_voice = {"v1": {"provider": "local", "clone_status": "ready"}}  # no ElevenLabs id: it is never sent there
     assert not [f for f in run(voices=ready_voice) if f[1] == "Voices"]
-    assert not any("ElevenLabs id" in f[2] for f in run(voices={"v1": {"provider": "Local", "clone_status": "Ready", "elevenlabs_voice_id": ""}}))
+    assert not any("ElevenLabs id" in f[2] for f in run(voices={"v1": {"provider": "Local", "clone_status": "Ready", "voice_id": ""}}))
     for status in ("draft", "checking", "failed", ""):
         said = [f for f in run(voices={"v1": {"provider": "local", "clone_status": status}}) if f[1] == "Voices"]
         assert said and all(f[0] == "fix" and "local voice “v1” is not ready" in f[2] and "ElevenLabs" not in f[2] for f in said), status

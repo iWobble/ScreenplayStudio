@@ -41,6 +41,21 @@ def summary_for(labels: dict | None) -> str:
     return who[:1].upper() + who[1:] + (f"; {suits}" if suits else "")
 
 
+ENGINE_FIELDS = ("voice_id", "category")  # what an engine says about a voice that is its own business: the id it knows the voice by, and its kind of voice
+
+
+def engine_info(entry: dict, engine: str = "elevenlabs") -> dict:
+    """What `engine` keeps about a voice record: `metadataJson[engine]` = {voice_id, category}. The voice form holds nothing of any one engine,
+    so a second engine only adds its own key beside this one. A voice from before (v251 and earlier) kept both as fields (`elevenlabs_voice_id`,
+    `category`) until it was moved, so those are read when the metadata has none."""
+    meta = entry.get("metadataJson") if "metadataJson" in entry else entry.get("metadata_json")
+    kept = (meta or {}).get(engine)
+    kept = kept if isinstance(kept, dict) else {}
+    data = entry.get("dataJson") or {}
+    before = {"voice_id": data.get("elevenlabs_voice_id"), "category": data.get("category")} if engine == "elevenlabs" else {}
+    return {k: str(kept.get(k) or before.get(k) or "") for k in ENGINE_FIELDS}
+
+
 def new_voices(listed: list[dict], known_ids: set[str]) -> list[dict]:
     """The listed voices Marvin has no record of yet (matched by ElevenLabs voice id), in the order listed."""
     return [v for v in listed if v.get("voice_id") and v["voice_id"] not in known_ids]

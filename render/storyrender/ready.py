@@ -109,7 +109,7 @@ def check(
         elif _text(voices[name], "provider").lower() == "local":  # a local voice is never sent to ElevenLabs: it has no id there, and is ready when its clone is
             if _text(voices[name], "clone_status").lower() != "ready":
                 fix("Voices", f"{who}: the local voice “{name}” is not ready yet (its clone status is {_text(voices[name], 'clone_status') or 'not set'}, and it needs ready): make it first, or no take of it can be made")
-        elif not _text(voices[name], "elevenlabs_voice_id"):
+        elif not _text(voices[name], "voice_id"):  # the id its engine knows it by (the job puts it, and `category`, on the row from the voice's metadata)
             fix("Voices", f"{who}: the voice “{name}” has no ElevenLabs id, so it is never sent to ElevenLabs")
 
     # Characters: who can have a master picture (only when the AI draws something: a film of screenshots and voices needs no actor), who can be recorded

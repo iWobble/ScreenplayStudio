@@ -9,6 +9,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from marvin_worker.jobs import Context
 
 from storyrender import cards, jobs, ready
@@ -287,6 +288,27 @@ def test_the_readiness_job_of_a_story_with_no_world_and_only_screens_has_nothing
     note = fake.patched[0][1]["dataJson"]["readiness"]
     assert done["result"]["fix"] == 0, note
     assert not re.search(r"World|Setting|Premise|has no actor", note)
+
+
+@pytest.mark.parametrize(
+    "voice, blocked",
+    [
+        ({"dataJson": {}, "metadataJson": {"elevenlabs": {"voice_id": "abc"}}}, False),  # the id its engine keeps, in the metadata
+        ({"dataJson": {"elevenlabs_voice_id": "abc"}}, False),  # a voice not moved yet
+        ({"dataJson": {}, "metadataJson": {}}, True),  # no id anywhere
+    ],
+    ids=["id in metadata", "id still a field", "no id"],
+)
+def test_the_readiness_job_finds_a_voice_id_in_the_metadata(monkeypatch, tmp_path, voice, blocked):
+    fake = Marvin()
+    fake.records["beat"] = [{"id": "b1", "slug": "s-beat-01", "title": "B", "dataJson": {"story": "s", "number": "01", "screen": "login-page"}}]
+    fake.records["voice"] = [{"id": "v1", "slug": "narrator", "title": "N", **voice}]
+    fake.records["cast-member"][0]["dataJson"].update(presence="on screen", voice="narrator")
+    monkeypatch.setattr(jobs.marvin_api, "query", fake.query)
+    monkeypatch.setattr(jobs.marvin_api, "request", fake.request)
+    jobs.check_ready({"job": "j", "args": {"story": "s"}}, Context(creds=("http://m", "tok"), work=tmp_path, name="check-ready-1"))
+    note = fake.patched[0][1]["dataJson"]["readiness"]
+    assert ("has no ElevenLabs id" in note) is blocked, note
 
 
 def test_nothing_that_renders_or_captures_reads_a_world():
