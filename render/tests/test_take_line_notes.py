@@ -67,10 +67,10 @@ def _notes_written(flow: dict, context: dict) -> list[dict]:
 
 
 # what the flow's `voice` step finds: the voice's fields (`data`) and the details its engine keeps (`metadata`, under the engine's name)
-ELEVENLABS_VOICE = {"data": {"provider": "elevenlabs"}, "metadata": {"elevenlabs": {"voice_id": "abc123"}}}
-OLD_VOICE = {"data": {}, "metadata": {"elevenlabs": {"voice_id": "abc123"}}}  # a voice from before the provider field
-LOCAL_VOICE = {"data": {"provider": "local"}}  # a local voice has no ElevenLabs id
-NO_ID_VOICE = {"data": {"provider": "elevenlabs"}}  # an ElevenLabs voice not cloned yet
+ELEVENLABS_VOICE = {"data": {"engine": "elevenlabs"}, "metadata": {"elevenlabs": {"voice_id": "abc123"}}}
+OLD_VOICE = {"data": {}, "metadata": {"elevenlabs": {"voice_id": "abc123"}}}  # a voice from before the engine field
+LOCAL_VOICE = {"data": {"engine": "local"}}  # a local voice has no ElevenLabs id
+NO_ID_VOICE = {"data": {"engine": "elevenlabs"}}  # an ElevenLabs voice not cloned yet
 
 
 @pytest.mark.parametrize("slug", FLOWS)
@@ -81,7 +81,7 @@ NO_ID_VOICE = {"data": {"provider": "elevenlabs"}}  # an ElevenLabs voice not cl
         (_line("voice-1"), OLD_VOICE),
         (_line(None), None),  # a line with no voice: the default connection makes it
     ],
-    ids=["elevenlabs voice", "voice with no provider", "no voice"],
+    ids=["elevenlabs voice", "voice with no engine", "no voice"],
 )
 def test_an_elevenlabs_take_still_says_it_waits_for_approval(slug, entry, voice):
     assert _notes_written(_flow(slug), _context(entry, voice)) == [{"status": "draft", "take_notes": ELEVENLABS_NOTE}]  # word for word, once
@@ -118,5 +118,5 @@ def test_a_line_that_is_not_made_by_a_voice_keeps_its_own_note_and_never_gets_a_
 @pytest.mark.parametrize("slug", FLOWS)
 def test_a_take_of_a_local_voice_is_made_with_the_local_engine_and_the_other_voices_with_elevenlabs(slug):
     (create,) = [a for a in _flow(slug)["actions"] if a.get("op") == "create" and a["data"].get("source") == "generated"]
-    assert create["data"]["engine"] == '${steps.voice.output.rows.0.data.provider|default:"elevenlabs"}'  # the engine the note is told about
+    assert create["data"]["engine"] == '${steps.voice.output.rows.0.data.engine|default:"elevenlabs"}'  # the engine the note is told about
     assert "when" in create and _holds(create["when"], _context(_line("voice-1"), LOCAL_VOICE)) and _holds(create["when"], _context(_line("voice-1"), ELEVENLABS_VOICE))

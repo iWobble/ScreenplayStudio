@@ -106,7 +106,7 @@ def check(
     def voice_problem(name: str, who: str) -> None:
         if name not in voices:
             fix("Voices", f"{who}: the voice “{name}” is not in this workspace (import the voices, or choose another)")
-        elif _text(voices[name], "provider").lower() == "local":  # a local voice is never sent to ElevenLabs: it has no id there, and is ready when its clone is
+        elif _text(voices[name], "engine").lower() == "local":  # a local voice is never sent to ElevenLabs: it has no id there, and is ready when its clone is
             if _text(voices[name], "clone_status").lower() != "ready":
                 fix("Voices", f"{who}: the local voice “{name}” is not ready yet (its clone status is {_text(voices[name], 'clone_status') or 'not set'}, and it needs ready): make it first, or no take of it can be made")
         elif not _text(voices[name], "voice_id"):  # the id its engine knows it by (the job puts it, and `category`, on the row from the voice's metadata)

@@ -685,7 +685,7 @@ def import_voices(job: dict, ctx: Context) -> dict:
     for v in voices.new_voices(listed, known):
         slug = voices.slug_for(v.get("name") or "", taken)
         taken.add(slug)
-        data = {"language": (v.get("labels") or {}).get("language") or ""}
+        data = {"engine": voices.ELEVENLABS, "language": (v.get("labels") or {}).get("language") or ""}
         kept = {"elevenlabs": {"voice_id": v["voice_id"], **({"category": v["category"]} if v.get("category") else {})}}  # the engine's own details are metadata, not form fields
         clip = None
         if v.get("preview_url"):  # ElevenLabs' own sample clip of the voice; the file keeps its .mp3 name so Marvin types it as audio
@@ -1296,7 +1296,7 @@ def check_ready(job: dict, ctx: Context) -> dict:
     row = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title")}  # noqa: E731
     of_story = lambda kind: [row(e) for e in _all(ctx.creds, {"entry_type": kind, "data": {"story": story}})]  # noqa: E731
     everywhere = lambda kind: {str(e.get("slug")): row(e) for e in _all(ctx.creds, {"entry_type": kind})}  # noqa: E731
-    the_voices = {str(e.get("slug")): {**row(e), **voices.engine_info(e)} for e in _all(ctx.creds, {"entry_type": "voice"})}  # the id and kind its engine keeps are in the voice's metadata: the check reads them as `voice_id` and `category`
+    the_voices = {str(e.get("slug")): {**row(e), **voices.engine_info(e), "engine": voices.engine_of(e.get("dataJson") or {})} for e in _all(ctx.creds, {"entry_type": "voice"})}  # the id and kind its engine keeps are in the voice's metadata: the check reads them as `voice_id` and `category`
     characters, beats, lines = of_story("cast-member"), of_story("beat"), of_story("speech-line")
     scenes, sounds = of_story("scene"), of_story("sound")
     found = ready.check(

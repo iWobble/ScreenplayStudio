@@ -146,6 +146,7 @@ def test_the_voices_on_the_key_become_voice_records_with_a_clip_and_tags_and_no_
     assert FakeMarvin.created[0]["dataJson"]["preview"] == "asset-1"
     assert FakeMarvin.created[0]["metadataJson"] == {"elevenlabs": {"voice_id": "v1", "category": "premade"}}  # the engine's own details are metadata
     assert not {"elevenlabs_voice_id", "category"} & set(FakeMarvin.created[0]["dataJson"])  # the voice form holds nothing of one engine
+    assert FakeMarvin.created[0]["dataJson"]["engine"] == "elevenlabs"  # what speaks it, in the form's one neutral field
     assert len(FakeMarvin.uploads) == 2 and FakeMarvin.previews_asked == ["/preview/v1.mp3", "/preview/v2.mp3"]
     assert set(FakeMarvin.tags) == {"male", "middle-aged", "american", "female", "young"}
 

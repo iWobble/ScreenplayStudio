@@ -56,6 +56,21 @@ def engine_info(entry: dict, engine: str = "elevenlabs") -> dict:
     return {k: str(kept.get(k) or before.get(k) or "") for k in ENGINE_FIELDS}
 
 
+LOCAL = "local"
+ELEVENLABS = "elevenlabs"
+
+
+def engine_of(data: dict) -> str:
+    """What speaks a voice: `local` (this workspace's voice worker) or `elevenlabs` (its connection), from the voice's one `engine` field. A voice
+    with none is an ElevenLabs voice, as it always was. A voice from before v253 said it in `provider` (and `engine` was the local model's name,
+    `chatterbox`): those read as before until the voice is moved."""
+    engine = str(data.get("engine") or "").strip().lower()
+    old = str(data.get("provider") or "").strip().lower()
+    if engine in (LOCAL, "chatterbox") or (not engine and old == LOCAL):
+        return LOCAL
+    return engine or old or ELEVENLABS
+
+
 def new_voices(listed: list[dict], known_ids: set[str]) -> list[dict]:
     """The listed voices Marvin has no record of yet (matched by ElevenLabs voice id), in the order listed."""
     return [v for v in listed if v.get("voice_id") and v["voice_id"] not in known_ids]
