@@ -801,11 +801,24 @@ def _setting_from(fplan) -> str:
     return f"{place['name']}" + (f" ({where})" if where else "") + (f", {', '.join(place['times'])}" if place["times"] else "")
 
 
-def _story_gaps(story_data: dict) -> list[str]:
-    """What a story still lacks that the picture workflows read, in words a person can act on."""
+def _story_drawn(fplan) -> bool:
+    """Whether the screenplay has a beat the AI will draw (`ready.is_drawn`, as the readiness check judges it): not a plain card, a Screen or Clip, a terminal beat.
+    The whole script is read, not the chapters being brought in, so a piece of it gives the answer the whole does."""
+    for _chapter, _number, beat in fplan.rows():
+        text = str(beat.get("fountain") or "")
+        data = {"fountain": text, **({"shows": cards.PLAIN_CARD} if beat.get("card") else {})}
+        data.update(video_notes.to_fill(data, text))  # a Screen or Clip note names what the beat shows
+        if ready.is_drawn(data):
+            return True
+    return False
+
+
+def _story_gaps(story_data: dict, drawn: bool = True) -> list[str]:
+    """What a story still lacks that the picture workflows read, in words a person can act on. A world, a setting and a premise exist to feed the AI's picture
+    prompts, so a film with no beat to draw (screenshots, clips, terminal clips, cards) lacks none of them (`drawn` False)."""
     asked = (("world", "no World: choose one, its rules and style decide how every picture looks"), ("setting", "no Setting: say where and when it happens (a `Setting:` line on the title page, or the Setting field)"),
              ("premise", "no Premise: one or two sentences saying what the story is about (a `Premise:` line on the title page, or the Premise field)"))
-    return [why for key, why in asked if not str(story_data.get(key) or "").strip()]
+    return [why for key, why in asked if drawn and not str(story_data.get(key) or "").strip()]
 
 
 def _character_slug(story: str, speaker: str, people: dict) -> str:
@@ -1240,7 +1253,7 @@ def _plan_of(args: dict) -> dict | None:
 
 @job_kind(
     "check-ready",
-    description="Say whether a story is ready to have pictures and voices made, and change nothing but the story's Readiness note: what stops a picture or a recording (no World, no actor, no voice, an ElevenLabs voice with no id, a local voice that is not ready) and what is worth a look (no costume, no set dressing, sounds with no length: asked only of the beats the AI will draw, not of screens, clips and terminal beats). It makes no picture, calls no AI and spends nothing",
+    description="Say whether a story is ready to have pictures and voices made, and change nothing but the story's Readiness note: what stops a picture or a recording (no voice, an ElevenLabs voice with no id, a local voice that is not ready; and, only when a beat is one the AI will draw, no World, Setting or Premise and no actor) and what is worth a look (no costume, no set dressing, sounds with no length: asked only of the beats the AI will draw, not of screens, clips and terminal beats; a film of screenshots, clips and voices is asked for none of the picture ones). It makes no picture, calls no AI and spends nothing",
     inputs={
         "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
         "plan_tier": {"type": "string", "required": False, "description": "the ElevenLabs plan (from its free usage lookup): with plan_characters_left, the check says whether the lines still to record fit"},
@@ -1855,7 +1868,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
         filled["format"] = shape
     if not str(story_data.get("setting") or "").strip() and "setting" not in filled and (setting := _setting_from(fplan)):
         filled["setting"] = setting  # nothing said where it is set: the first scene's synopsis, else its place; the person's own words replace it
-    gaps = _story_gaps({**story_data, **filled})
+    gaps = _story_gaps({**story_data, **filled}, _story_drawn(fplan))
     if gaps:
         note += "\n\nThe story still lacks: " + "; ".join(gaps) + "."
     if filled.get("setting") and not meta.get("setting"):

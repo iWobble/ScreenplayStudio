@@ -42,6 +42,13 @@ def _placed(beat: dict) -> bool:
     return bool(_text(beat, "still")) and not any(_text(beat, key) for key in ("cast", "expression", "focus", "direction"))
 
 
+def is_drawn(beat: dict, lines: "list[dict] | tuple" = ()) -> bool:
+    """Whether the AI will draw the beat's picture: not a plain card, a screenshot or clip, a terminal beat (its Terminal, Clear, Slide or Keys notes, typed or
+    in its text or its lines') or a beat whose picture is already put there. The one rule for what needs a world, a setting and a premise (they exist to
+    feed the AI's picture prompts) and a Character's actor and master picture: a film with no such beat asks for none of them."""
+    return not (cards.is_plain(beat) or video_notes.is_captured(beat) or video_notes.is_terminal(beat, lines) or _placed(beat))
+
+
 def _names(items: list[str]) -> str:
     items = list(dict.fromkeys(items))
     return ", ".join(items[:SHOWN]) + (f" and {len(items) - SHOWN} more" if len(items) > SHOWN else "")
@@ -70,14 +77,25 @@ def check(
     fix = lambda area, text: out.append(("fix", area, text))  # noqa: E731
     look = lambda area, text: out.append(("look", area, text))  # noqa: E731
 
+    # What the AI will draw. A world, a setting and a premise, and a Character's actor and master picture, are for its picture prompts only: a film of
+    # screenshots, clips, terminal clips, cards and recorded voices is asked for none of them.
+    by_beat: dict[str, list[dict]] = defaultdict(list)
+    for ln in lines:
+        by_beat[_text(ln, "beat")].append(ln)
+    commands = {id(b): video_notes.terminals_of(b, by_beat.get(_text(b, "slug"), [])) for b in beats}
+    terminal = {id(b): video_notes.is_terminal(b, by_beat.get(_text(b, "slug"), [])) for b in beats}  # (a beat of only a slide or a key press is one too)
+    drawn = lambda b: is_drawn(b, by_beat.get(_text(b, "slug"), []))  # noqa: E731
+    pictures = [b for b in beats if drawn(b)]
+
     world = _text(story, "world")
-    if not world:
-        fix("Story", "no World: choose one, its rules and style decide how every picture looks")
-    elif world not in worlds:
-        fix("Story", f"the World “{world}” is not in this workspace")
-    for key, label, why in (("setting", "Setting", "where and when it happens"), ("premise", "Premise", "what the story is about")):
-        if not _text(story, key):
-            fix("Story", f"no {label}: say {why} (a `{label}:` line on the title page, or the {label} field); the pictures read it")
+    if pictures:
+        if not world:
+            fix("Story", "no World: choose one, its rules and style decide how every picture looks")
+        elif world not in worlds:
+            fix("Story", f"the World “{world}” is not in this workspace")
+        for key, label, why in (("setting", "Setting", "where and when it happens"), ("premise", "Premise", "what the story is about")):
+            if not _text(story, key):
+                fix("Story", f"no {label}: say {why} (a `{label}:` line on the title page, or the {label} field); the pictures read it")
     if not beats:
         fix("Story", "no beats yet: bring the Fountain in first")
 
@@ -94,12 +112,12 @@ def check(
         elif not _text(voices[name], "elevenlabs_voice_id"):
             fix("Voices", f"{who}: the voice “{name}” has no ElevenLabs id, so it is never sent to ElevenLabs")
 
-    # Characters: who can have a master picture, who can be recorded
+    # Characters: who can have a master picture (only when the AI draws something: a film of screenshots and voices needs no actor), who can be recorded
     on_screen = [c for c in characters if _text(c, "presence") != "voice only"]
     for c in characters:
         who = _text(c, "title") or _text(c, "cast_id") or _text(c, "slug")
         spoken = speakers.get(_text(c, "speaker").lower(), 0)
-        screen = c in on_screen
+        screen = c in on_screen and bool(pictures)
         if screen:
             if not _text(c, "actor"):
                 fix("Characters", f"{who} has no actor: no master picture can be made")
@@ -134,13 +152,6 @@ def check(
         look("Voices", f"{len(longer)} line{'s' if len(longer) != 1 else ''} take longer than their Fit note asks for ({shown}): the render does not speed up or pad a take to it yet")
     # Beats: the cast of each picture. Only a beat the AI will draw is asked who is in it and what it shows: a plain card, a screenshot or clip, a
     # terminal beat (its Terminal notes name a command to capture) and a beat whose picture is already put there have no picture to describe.
-    by_beat: dict[str, list[dict]] = defaultdict(list)
-    for ln in lines:
-        by_beat[_text(ln, "beat")].append(ln)
-    commands = {id(b): video_notes.terminals_of(b, by_beat.get(_text(b, "slug"), [])) for b in beats}
-    terminal = {id(b): video_notes.is_terminal(b, by_beat.get(_text(b, "slug"), [])) for b in beats}  # (a beat of only a slide or a key press is one too)
-    drawn = lambda b: not (cards.is_plain(b) or video_notes.is_captured(b) or terminal[id(b)] or _placed(b))  # noqa: E731
-    pictures = [b for b in beats if drawn(b)]
     nobody = sorted((_text(b, "number") for b in pictures if not _slugs(b.get("cast"))), key=numbering.order_key)
     if nobody:
         look("Beats", f"{len(nobody)} beat{'s' if len(nobody) != 1 else ''} with nobody in the cast (the picture shows no one): {_names(nobody)}")

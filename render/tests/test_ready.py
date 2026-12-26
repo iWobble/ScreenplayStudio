@@ -131,6 +131,7 @@ class Marvin:
         self.records = {
             "story": [{"id": "e0", "slug": "s", "title": "S", "dataJson": {"world": "w"}}],
             "world": [{"id": "w1", "slug": "w", "title": "W", "dataJson": {}}],
+            "beat": [{"id": "b1", "slug": "s-beat-1001", "title": "B", "dataJson": {"story": "s", "number": "1001", "picture": "A reef at night"}}],  # one the AI will draw: that is what asks for an actor
             "cast-member": [{"id": "c1", "slug": "s-val", "title": "Valerie", "dataJson": {"story": "s", "speaker": "valerie", "presence": "on screen"}}],
             "speech-line": [{"id": "l1", "slug": "l1", "title": "L", "dataJson": {"story": "s", "speaker": "valerie"}}],
         }

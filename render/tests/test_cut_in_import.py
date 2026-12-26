@@ -224,4 +224,4 @@ def test_the_job_is_a_workflow_that_arrives_off_and_the_field_and_the_view_say_t
     assert blueprints["screenplay-cut-in-screens"]["name"] == "Screenplay: make this story's screens cut-ins"
     compose = (Path(__file__).parents[2] / "docker" / "compose.yml").read_text()
     assert "cut-in-screens" in compose.split("WORKER_KINDS:")[1].split("\n")[0]  # the runner offers it
-    assert json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] == "246"
+    assert json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] == "247"
