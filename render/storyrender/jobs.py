@@ -15,7 +15,7 @@ from pathlib import Path
 from marvin_worker import marvin_api
 from marvin_worker.jobs import Context, JobError, job_kind
 
-from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, cut_ins, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, validate, video_notes, voices, waveform
+from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, cut_ins, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, secret_check, validate, video_notes, voices, waveform
 from . import lines as speech_lines
 from .looks import trash_old_looks
 
@@ -1277,9 +1277,29 @@ def check_ready(job: dict, ctx: Context) -> dict:
     return {"result": {"story": story, "fix": fixes, "look": looks}, "log": text}
 
 
+MAX_OUTPUT_BYTES = 1024 * 1024  # what the terminal worker takes of one captured output or slide
+
+
+def _text_asset(ctx: Context, asset: str, name: str) -> "tuple[str | None, str]":
+    """(the text of a library asset, why not): a console output or a slide, read to be checked before it is attached. A file over the terminal worker's
+    1 MB, one that cannot be read or one that is not text gives (None, the reason)."""
+    target = ctx.work / f"capture-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}.txt"
+    try:
+        marvin_api.download_asset(ctx.creds, asset, target)
+    except marvin_api.MarvinError as e:
+        return None, f"could not be read ({str(e).splitlines()[0][:120]})"
+    raw = target.read_bytes()
+    if len(raw) > MAX_OUTPUT_BYTES:
+        return None, f"is {len(raw) / 1024 / 1024:.1f} MB, and the terminal worker takes at most 1 MB of one output: shorten it"
+    try:
+        return raw.decode("utf-8"), ""
+    except UnicodeDecodeError:
+        return None, "is not UTF-8 text"
+
+
 @job_kind(
     "capture-list",
-    description="List the screenshots, clips and console outputs a story needs (the beats that name one with a Screen, Clip or Terminal note) as a table in the story's Capture list: the beat, the name to save it as, what to capture (for a console output the command, what it should show and whether it changes anything), where it falls on the film when the lines are recorded, and whether it is there. A screenshot or clip already in the library under the name `<story>-<name>` (else `<name>`) is put into its beat's Still or Clip; two assets of one name are reported, never guessed. Nothing is drawn or spent.",
+    description="List the screenshots, clips and console outputs a story needs (the beats that name one with a Screen, Clip or Terminal note, and the text slides a Slide note names) as a table in the story's Capture list: the beat, the name to save it as, what to capture (for a console output the command, what it should show and whether it changes anything), where it falls on the film when the lines are recorded, and whether it is there, then what is still missing. A screenshot or clip already in the library under the name `<story>-<name>` (else `<name>`) is put into its beat's Still or Clip; a text file under that name is put into the beat's Terminal outputs (v246) once it passes a check for secret-shaped text (a private key, a bearer or Authorization value, a long hex or base64 run, password= or token= with a value, a cloud access key, and any word on the story's Mask words), and is refused, never drawn, when it fails, saying the file and line but not the value. Two assets of one name are reported, never guessed. Nothing is drawn or spent.",
     inputs={
         "story": {"type": "string", "description": "the story entry's slug, e.g. the-last-onion"},
         "link": {"type": "string", "required": False, "description": "no: only list, link nothing. Anything else (the default) puts a file of the right name into the beat that needs it"},
@@ -1294,21 +1314,40 @@ def capture_list(job: dict, ctx: Context) -> dict:
     if not rows:
         raise JobError(f"no story “{story}” in this workspace")
     story_row = rows[0]
+    story_data = story_row.get("dataJson") or {}
     rec = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title"), "_row": e}  # noqa: E731
     beats = [rec(e) for e in _all(ctx.creds, {"entry_type": "beat", "data": {"story": story}})]
     held: dict[str, list[dict]] = {}
     for ln in speech_lines.of_story(_all(ctx.creds, {"entry_type": "speech-line", "data": {"story": story}}), story):
         held.setdefault(str((ln.get("dataJson") or {}).get("beat")), []).append(ln)
-    linked, ambiguous, log = 0, [], []
+    linked, ambiguous, refused, log = 0, [], [], []
     if str(args.get("link") or "yes").strip().lower() not in ("no", "false", "0") and not _yes(args.get("dry_run")):
-        for found in capture.rows(beats, held, story_row.get("dataJson") or {}):
-            if found["have"] or found["kind"] == "terminal":  # (a console output is listed, not linked: nothing reads a file for it)
+        refusing = secret_check.words_of(story_data)
+        for found in capture.rows(beats, held, story_data):
+            if found["have"]:
                 continue
             kind, name = found["kind"], found["name"]
-            how, asset = capture.find_asset(ctx.creds, story, kind, name)
+            how, asset = capture.find_asset(ctx.creds, story, kind, name) if name else ("none", None)
             if how == "ambiguous":
                 ambiguous.append(name)
                 log.append(f"more than one asset is called {name} (or {story}-{name}): rename the one you mean, nothing was linked for beat {', '.join(found['beats'])}")
+            elif asset and kind in ("terminal", "slide"):  # a text file for a console output or a slide: checked for secrets, then put in the beat's Terminal outputs
+                text, why = _text_asset(ctx, asset, name)
+                file = f"{name}.txt (library asset {asset})"
+                problems = [] if text is None else secret_check.scan(text, refusing)
+                if text is None or problems:
+                    said = f"{file} {why}" if text is None else secret_check.refusal(file, problems)
+                    refused.append(said)
+                    log.append(f"beat {', '.join(found['beats'])}: {said}. {secret_check.MASK_ADVICE if problems else 'Nothing was attached.'}")
+                    continue
+                for beat in beats:
+                    if str(beat.get("number")) in found["beats"] and name not in video_notes.outputs_of(beat):
+                        data = {k: v for k, v in beat.items() if k not in ("slug", "title", "_row")}
+                        data["terminal_outputs"] = {**video_notes.outputs_of(beat), name: asset}
+                        _patch_entry(ctx, beat["_row"], data)
+                        beat["terminal_outputs"] = data["terminal_outputs"]  # the list below says it is there
+                        linked += 1
+                log.append(f"beat {', '.join(found['beats'])}: {name} is the library text {asset}, checked for secret-shaped text and attached")
             elif asset:
                 for beat in beats:
                     if str(beat.get("number")) in found["beats"] and not str(beat.get("clip" if kind == "clip" else "still") or "").strip():
@@ -1318,11 +1357,11 @@ def capture_list(job: dict, ctx: Context) -> dict:
                         beat["clip" if kind == "clip" else "still"] = asset  # the list below says it is there
                         linked += 1
                 log.append(f"beat {', '.join(found['beats'])}: {name} is the library file {asset}")
-    found = capture.rows(beats, held, story_row.get("dataJson") or {})
-    text = capture.markdown(found, str(story_row.get("title") or story), capture.planned_report(beats, held, story_row.get("dataJson") or {}))
+    found = capture.rows(beats, held, story_data)
+    text = capture.markdown(found, str(story_row.get("title") or story), capture.planned_report(beats, held, story_data), ambiguous=ambiguous, refused=refused)
     _save_story(ctx, story_row, {"capture_list": text})
     needed = sum(1 for r in found if not r["have"])
-    return {"result": {"story": story, "needed": needed, "have": len(found) - needed, "linked": linked, "ambiguous": ambiguous}, "log": "\n".join([text, *log])}
+    return {"result": {"story": story, "needed": needed, "have": len(found) - needed, "linked": linked, "ambiguous": ambiguous, "refused": refused}, "log": "\n".join([text, *log])}
 
 
 @job_kind(
@@ -1689,6 +1728,7 @@ def _import_beats(job: dict, ctx: Context) -> dict:
             add.update(fountain.notes_to_fill(data, beat.get("fountain") or ""))  # so do its Info card and Changes notes, the same way
             add.update(video_notes.to_fill({**data, **add}, beat.get("fountain") or ""))  # and its Screen or Clip note (v241)
             add.update(video_notes.timing_to_fill({**data, **add}, beat, story_data))  # and its At and Pause notes (v242)
+            add.update(video_notes.terminal_to_fill(data, beat, was=_steps_then(story, number, data, have) if revision is not None else None))  # and its Terminal, Clear, Slide and Keys notes (v246)
             add.update(_cast_for(story, beat, characters, people, data))
         if rec and add:
             link.append((rec, add))
@@ -1838,6 +1878,8 @@ def _import_beats(job: dict, ctx: Context) -> dict:
             fill_in["music"] = f"{story}-score"  # the placeholder is the story's music until a recording or a generated take replaces it, or it is deleted
         if fplan.front.strip():
             fill_in["fountain_front"] = fplan.front  # what the writer put before the first beat, as written: the export writes it back first
+        if names := video_notes.names_in(screenplay):
+            fill_in["terminal_vars"] = names  # the placeholders the Terminal commands use (`[[Names: NS=demo]]`), where the story has none yet (v246)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     what = "Preview only: nothing was made" if dry else "import" if anything else "import, nothing new"
     split_plan = f"{stamp} · {what}, chapters {part_text or 'all'}\n\n{summary}\n\n{report}\n\n{note}"  # kept on the story, where a wizard step (or the person) reads it before and after importing
@@ -1862,6 +1904,20 @@ def _import_beats(job: dict, ctx: Context) -> dict:
         raise _LostConnection(wrote, e) from e
     return {"result": result, "log": log}
 
+
+
+def _steps_then(story: str, number: str, data: dict, have: dict) -> "list[dict] | None":
+    """The steps a beat's Terminal notes gave before a revision replaced its text, from the text and lines it holds now (so a field that still says
+    that has not been changed by hand and follows the revision). None when the beat holds no text of its own."""
+    if not str(data.get("fountain") or "").strip():
+        return None
+    held = []
+    for i in range(1, 500):
+        rec = have.get(f"{story}-line-{number}-{i}")
+        if rec is None:
+            break
+        held.append((str((rec.get("dataJson") or {}).get("text") or ""), str((rec.get("dataJson") or {}).get("fountain") or "")))
+    return video_notes.steps_of(video_notes.head_of(str(data["fountain"])), held)
 
 
 def _write(ctx: Context, types: dict, extra: list, plan: dict, link: list, fill: list, people: list) -> int:

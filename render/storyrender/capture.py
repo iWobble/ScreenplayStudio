@@ -66,23 +66,28 @@ def _kind_and_name(beat: dict) -> tuple[str, str]:
 def rows(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -> list[dict]:
     """One row for each file to capture, in the order of its first beat: {kind, name, beats, at, seconds, transition, words, have}. A name used by
     several beats (a screen that comes back) is one row naming all of them; it is there when every one of those beats has it. A beat's Terminal
-    notes are rows of kind `terminal` (a console output, saved under the note's `save:` name; `mutates` says it changes something): they are read
-    from the beat's text, they are there when the beat has a picture, and nothing is linked to them by name."""
+    notes are rows of kind `terminal` (a console output, saved under the note's `save:` name; `mutates` says it changes something) and its Slide notes
+    rows of kind `slide` (a text slide): read from the beat's `terminal_steps` when it holds them, else from its text. One is there when the beat has a
+    clip (the terminal clip is made), a picture, or the text asset of that name attached in its `terminal_outputs` (v246). The capture list job
+    attaches such an asset by name; a row with no name cannot be."""
     where = positions(beats, lines_by_beat, story)
     out: dict[tuple[str, str], dict] = {}
     for beat in sorted(beats, key=lambda b: numbering.order_key(b.get("number"))):
-        for note in video_notes.terminals_of(beat, [_d(ln) for ln in lines_by_beat.get(str(beat.get("slug") or ""), [])]):
-            number = str(beat.get("number"))
-            row = out.setdefault(("terminal", note["save"] or note["command"]), {"kind": "terminal", "name": note["save"], "beats": [], "at": where.get(number), "seconds": None, "transition": "", "words": [], "have": True})
+        held = [_d(ln) for ln in lines_by_beat.get(str(beat.get("slug") or ""), [])]
+        number = str(beat.get("number"))
+        done = bool(str(beat.get("still") or "").strip() or str(beat.get("clip") or "").strip())  # a picture or a made clip: nothing is left to capture for it
+        attached = video_notes.outputs_of(beat)
+        files = [("terminal", n["save"], video_notes.terminal_words(n), n) for n in video_notes.terminals_of(beat, held)] + [("slide", name, f"Write the text slide “{name}”: what is shown large on a cleared screen.", None) for name in video_notes.slides_of(beat, held)]
+        for kind, name, said, note in files:
+            row = out.setdefault((kind, name or note["command"]), {"kind": kind, "name": name, "beats": [], "at": where.get(number), "seconds": None, "transition": "", "words": [], "have": True})
             if number not in row["beats"]:
                 row["beats"].append(number)
-            row["have"] = row["have"] and bool(str(beat.get("still") or "").strip())
-            if (said := video_notes.terminal_words(note)) not in row["words"]:
+            row["have"] = row["have"] and (done or bool(name and name in attached))
+            if said not in row["words"]:
                 row["words"].append(said)
         if not video_notes.is_captured(beat):
             continue
         kind, name = _kind_and_name(beat)
-        number = str(beat.get("number"))
         has = bool(str(beat.get("clip" if kind == "clip" else "still") or "").strip())
         if kind == "clip":
             start, end = beat.get("clip_start"), beat.get("clip_end")
@@ -101,7 +106,7 @@ def rows(beats: list[dict], lines_by_beat: dict[str, list[dict]], story: dict) -
     return list(out.values())
 
 
-FILES = {"screen": (".png", "screenshot"), "clip": (".webm", "clip"), "terminal": (".txt", "console output")}
+FILES = {"screen": (".png", "screenshot"), "clip": (".webm", "clip"), "terminal": (".txt", "console output"), "slide": (".txt", "text slide")}
 """For each kind of row: the file name's ending, and what the Kind column calls it."""
 
 
@@ -109,21 +114,24 @@ def _cell(text: object) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
-def markdown(found: list[dict], title: str, planned: "list[str] | None" = None) -> str:
-    """The list as Markdown: a line of counts, then a table with a row for each file."""
+def markdown(found: list[dict], title: str, planned: "list[str] | None" = None, *, ambiguous: "list[str] | None" = None, refused: "list[str] | None" = None) -> str:
+    """The list as Markdown: a line of counts, then a table with a row for each file. After it, for console outputs and text slides, what is still to
+    capture, the names the library holds two of (`ambiguous`: reported, never guessed) and the files refused for something shaped like a secret (`refused`)."""
     if not found:
         return f"# Capture list: {title}\n\nNothing to capture: no beat names a screenshot or a clip."
     needed = [r for r in found if not r["have"]]
-    shots, clips, consoles = (sum(1 for r in found if r["kind"] == kind) for kind in ("screen", "clip", "terminal"))
+    shots, clips, consoles, slides = (sum(1 for r in found if r["kind"] == kind) for kind in ("screen", "clip", "terminal", "slide"))
     out = [
         f"# Capture list: {title}",
         "",
         f"{len(needed)} to capture, {len(found) - len(needed)} already there ({shots} screenshot{'s' if shots != 1 else ''}, {clips} clip{'s' if clips != 1 else ''}"
         + (f", {consoles} console output{'s' if consoles != 1 else ''}" if consoles else "")
+        + (f", {slides} text slide{'s' if slides != 1 else ''}" if slides else "")
         + " in all).",
         "Save each screenshot as a PNG and each clip as a WEBM or MP4 with the name given, then upload it into the beat's Still (a screenshot) or Clip (a clip), or into the library under that name or `<story>-<name>` and run this again.",
-        *(["A console output is the text a command prints: run the command named (one marked `mutates` changes something, so run it only where that is safe) and save what it prints as a text file with the name given. "
-           "Nothing links it to its beat yet: it is there when the beat has a picture."] if consoles else []),
+        *(["A console output is the text a command prints: run the command named (one marked `mutates` changes something, so run it only where that is safe) and save what it prints as a text file with the name given "
+           "(UTF-8, colours kept). Mask anything private where you capture it. A text slide is a few lines of text a person writes. Upload each into the library as text under that name or `<story>-<name>` and run this again: "
+           "it is attached to the beat that needs it, and refused (never drawn) if it holds something shaped like a secret."] if consoles or slides else []),
         "",
         "| Beat | Save as | Kind | Falls at | Seconds | Transition | What to capture | Status |",
         "|---|---|---|---|---|---|---|---|",
@@ -135,6 +143,13 @@ def markdown(found: list[dict], title: str, planned: "list[str] | None" = None) 
         out.append(
             f"| {', '.join(r['beats'])} | {saved} | {label} | {seconds_text(r['at'])} | {seconds} | {_cell(r['transition'])} | {_cell(' / '.join(r['words']))} | {'have it' if r['have'] else 'needed'} |"
         )
+    waiting = [r for r in found if r["kind"] in ("terminal", "slide") and not r["have"]]
+    if waiting:
+        out += ["", "Still to capture for the terminal clips:", *[f"- {'`' + r['name'] + FILES[r['kind']][0] + '`' if r['name'] else '(a command with no save: name: give it one)'} for beat {', '.join(r['beats'])}" for r in waiting]]
+    if ambiguous:
+        out += ["", "More than one library asset has these names, so none was attached (rename or remove the ones you do not mean): " + ", ".join(f"`{n}`" for n in ambiguous)]
+    if refused:
+        out += ["", "Refused, because the text holds something shaped like a secret (mask it where it was captured and upload it again; the value is not shown here):", *[f"- {line}" for line in refused]]
     if planned:  # where the beats fall against the outline's At notes (the film is not changed by them)
         out += ["", "Planned starts (from the At notes), against where each beat falls on the film:", *[f"- {line}" for line in planned]]
     return "\n".join(out)
@@ -147,14 +162,14 @@ def asset_candidates(story: str, name: str) -> list[str]:
 
 def find_asset(creds: tuple[str, str], story: str, kind: str, name: str) -> tuple[str, "str | None"]:
     """The library asset for a file to capture: the one whose slug or name is exactly `<story>-<name>`, else `<name>` ("found", its id). More than
-    one of the same name is ("ambiguous", None) and is never guessed at; none is ("none", None). A picture is wanted for a screenshot and a video
-    for a clip: an asset of the other kind is not a match."""
+    one of the same name is ("ambiguous", None) and is never guessed at; none is ("none", None). A picture is wanted for a screenshot, a video for a
+    clip and text (`text/...`) for a console output or a slide: an asset of the other kind is not a match."""
     import json
     import urllib.parse
 
     from marvin_worker import marvin_api
 
-    want = "image/" if kind == "screen" else "video/"
+    want = "video/" if kind == "clip" else "text/" if kind in ("terminal", "slide") else "image/"
     for ref in asset_candidates(story, name):
         found = json.loads(marvin_api.request(creds, "/api/platform/assets?q=" + urllib.parse.quote(ref)))
         hits = [a for a in found if ref in (a.get("slug"), a.get("name")) and str(a.get("mimeType") or want).startswith(want)]

@@ -189,8 +189,9 @@ def _pull(story: str, out: Path, creds: tuple[str, str], chosen=None, placeholde
         mixes = _mix_cues(cued, heard, estimated)
         stressed = _emphasis_cues(cued, heard, estimated)
         is_card = cards.is_plain(data(beat))  # it shows a plain card: that is its picture, so it always plays and is never waiting for a still
-        commands = video_notes.terminals_of(data(beat), [data(ln) for ln in by_beat.get(beat["slug"], [])])  # the commands its Terminal notes run (read from its text)
-        waiting_card = placeholders and not data(beat).get("still") and (video_notes.is_captured(data(beat)) or bool(commands))  # a screenshot, clip or console output not captured yet: a draft shows a labelled card for it
+        beat_lines = [data(ln) for ln in by_beat.get(beat["slug"], [])]
+        commands = video_notes.terminals_of(data(beat), beat_lines)  # the commands its Terminal notes run (its terminal_steps, else its text)
+        waiting_card = placeholders and not data(beat).get("still") and (video_notes.is_captured(data(beat)) or video_notes.is_terminal(data(beat), beat_lines))  # a screenshot, clip or console output not captured yet (or a terminal clip not made yet): a draft shows a labelled card for it
         has_still = bool(data(beat).get("still")) or is_card or bool(waiting_card)
         clip = clips.from_beat(data(beat), lambda asset: _fetch_asset(creds, asset, out / "video" / "clips" / f"b{number}", "webm"), out, f"beat {number}", notes)  # noqa: B023
         if not spoken and not effects and not data(beat).get("hold_seconds") and not has_still and not clip:
@@ -251,8 +252,10 @@ def _pull(story: str, out: Path, creds: tuple[str, str], chosen=None, placeholde
             if video_notes.is_captured(data(beat)):
                 name, kind = (data(beat).get("clip_name"), "clip") if str(data(beat).get("clip_name") or "").strip() else (data(beat).get("screen"), "screen")
                 words = str(data(beat).get("capture") or "")
-            else:
-                (name, words, saved), kind = video_notes.terminal_card(commands)[:3], "terminal"
+            else:  # a terminal beat: the outputs it still needs, else (they are all attached) the clip that is not made yet
+                shown = video_notes.slides_of(data(beat), beat_lines)
+                outstanding = video_notes.pending_outputs(data(beat), commands, shown)
+                (name, words, saved), kind = video_notes.terminal_card(commands, made=not outstanding, slides=shown)[:3], "terminal" if outstanding else "terminal-clip"
             shot["still"] = str(cards.make_capture_card(str(name).strip(), kind, words, out / "stills" / f"b{number}-capture.png", size, **({"saved": saved} if saved else {})).relative_to(out))
             carded.append(number)
         elif placeholders:

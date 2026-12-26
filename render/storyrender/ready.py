@@ -138,7 +138,8 @@ def check(
     for ln in lines:
         by_beat[_text(ln, "beat")].append(ln)
     commands = {id(b): video_notes.terminals_of(b, by_beat.get(_text(b, "slug"), [])) for b in beats}
-    drawn = lambda b: not (cards.is_plain(b) or video_notes.is_captured(b) or commands[id(b)] or _placed(b))  # noqa: E731
+    terminal = {id(b): video_notes.is_terminal(b, by_beat.get(_text(b, "slug"), [])) for b in beats}  # (a beat of only a slide or a key press is one too)
+    drawn = lambda b: not (cards.is_plain(b) or video_notes.is_captured(b) or terminal[id(b)] or _placed(b))  # noqa: E731
     pictures = [b for b in beats if drawn(b)]
     nobody = sorted((_text(b, "number") for b in pictures if not _slugs(b.get("cast"))), key=numbering.order_key)
     if nobody:
@@ -146,9 +147,14 @@ def check(
     captured = sorted((_text(b, "number") for b in beats if (_text(b, "screen") and not _text(b, "still")) or (_text(b, "clip_name") and not _text(b, "clip"))), key=numbering.order_key)
     if captured:  # a screenshot or clip someone captures: a draft shows a labelled card until it is there, a full render needs it
         look("Beats", f"{len(captured)} beat{'s' if len(captured) != 1 else ''} wait for a screenshot or clip to be captured (the capture list names each): a draft shows a labelled card, a full render needs the file: {_names(captured)}")
-    typed = sorted((_text(b, "number") for b in beats if commands[id(b)] and not _text(b, "still") and not video_notes.is_captured(b)), key=numbering.order_key)
+    waiting = [b for b in beats if terminal[id(b)] and not _text(b, "still") and not _text(b, "clip") and not video_notes.is_captured(b)]  # (a made terminal clip is its picture)
+    outputs = {id(b): video_notes.pending_outputs(b, commands[id(b)], video_notes.slides_of(b, by_beat.get(_text(b, "slug"), []))) for b in waiting}
+    typed = sorted((_text(b, "number") for b in waiting if outputs[id(b)]), key=numbering.order_key)
     if typed:  # a console output someone captures: the same as a screenshot, and the capture list names each command
         look("Beats", f"{len(typed)} beat{'s' if len(typed) != 1 else ''} wait{'s' if len(typed) == 1 else ''} for a console output to be captured (the capture list names each command): a draft shows a labelled card, a full render needs a picture: {_names(typed)}")
+    unmade = sorted((_text(b, "number") for b in waiting if not outputs[id(b)]), key=numbering.order_key)
+    if unmade:  # every output is attached: the clip is the next step (the terminal package's workflow), and a full render needs it
+        look("Beats", f"{len(unmade)} beat{'s' if len(unmade) != 1 else ''} ha{'s' if len(unmade) == 1 else 've'} every console output and wait{'s' if len(unmade) == 1 else ''} for the terminal clip to be made (the workflow Make this story's terminal clips, from the Screenplay Studio: terminal clips package): a draft shows a labelled card, a full render needs the clip: {_names(unmade)}")
     unknown = sorted({s for b in beats for s in _slugs(b.get("cast")) if s not in by_slug})
     if unknown:
         fix("Beats", f"the cast names {_names(unknown)}, who {'is' if len(unknown) == 1 else 'are'} not a Character of this story")
