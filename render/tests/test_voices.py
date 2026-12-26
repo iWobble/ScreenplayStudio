@@ -38,3 +38,12 @@ def test_only_voices_marvin_has_no_record_of_are_new():
 def test_a_blank_or_unfilled_search_is_no_search():
     assert voices.search_term("  chill ") == "chill"
     assert voices.search_term("") == "" and voices.search_term(None) == "" and voices.search_term("${inputs.search}") == ""
+
+
+def test_a_list_handed_to_the_job_is_read_whether_bare_or_wrapped_and_anything_else_is_no_list():
+    one = {"voice_id": "v1", "name": "Roger"}
+    assert voices.listed_in({"voices": [one], "has_more": False}) == [one]  # what the action answers
+    assert voices.listed_in({"ok": True, "result": {"voices": [one]}}) == [one]  # as the integrations API wraps it
+    assert voices.listed_in({"voices": []}) == []  # an empty list is an answer
+    for nothing in (None, "", "${steps.list.output}", [], {}, {"voices": "x"}, {"result": {"nothing": 1}}, {"result": "x"}):
+        assert voices.listed_in(nothing) is None

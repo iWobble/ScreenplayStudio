@@ -72,7 +72,7 @@ def test_the_fields_that_a_world_feeds_say_it_is_for_the_ai_pictures_and_optiona
 
 def test_the_package_says_a_world_is_optional():
     package = json.loads(PACKAGE.read_text(encoding="utf-8"))
-    assert package["version"] == "248"
+    assert int(package["version"]) >= 248
     assert "optional" in package["description"] or "no world" in package["description"].lower()
 
 

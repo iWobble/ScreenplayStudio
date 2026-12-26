@@ -40,7 +40,7 @@ export STUDIO_TRANSCRIBER_NAME=lowburnstudio-transcriber  STUDIO_TRANSCRIBER_ENV
 docker compose -f docker/compose.yml up -d     # each env file: MARVIN_API_URL and MARVIN_USER_TOKEN, mode 600
 ```
 
-Unset, the names are `desktop-runner` and `desktop-transcriber` and both read `STUDIO_ENV_FILE`, as before. The `import-voices` job (the ElevenLabs voice list) calls an Admin-only API: a token capped at Editor gets a 403 on that one job.
+Unset, the names are `desktop-runner` and `desktop-transcriber` and both read `STUDIO_ENV_FILE`, as before. The `import-voices` job (the ElevenLabs voice list): since package v249 its workflow asks the integration for the list inside Marvin (with your own rights) and hands it to the job, so a token capped at Editor can run it. A job queued without a list (an older workflow, or by hand) calls the Admin-only integrations API itself and gets a 403 on an Editor-capped token.
 
 - **Renders stay inside Marvin.** The video is an asset on the story; no copy is written to a folder on this machine. Marvin gets a smaller 720x1280 copy by default, because its upload limit is 100 MB; `quality: full` uploads the 1080x1920 file when it fits.
 - **Keep a full-quality copy in a folder (opt-in).** The `render` job also copies the full-quality file to the folder `STUDIO_OUT_DIR` names, when that variable is set (not for drafts). The image's default is `/out`, so the compose file sets it to an empty value for the runner, which turns the copy off. To turn it on, make the folder, set `STUDIO_OUT_DIR: /out` in the runner's `environment` and uncomment the `volumes` example under it (the runner runs as your user, `STUDIO_UID`/`STUDIO_GID`, so it can write there):
