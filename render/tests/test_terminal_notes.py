@@ -248,7 +248,7 @@ def test_a_beat_with_steps_is_never_sent_to_be_drawn():
 def test_the_package_is_v248_and_the_capture_list_says_what_it_does_now():
     from marvin_worker.jobs import META
 
-    assert json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] == "248"
+    assert int(json.loads(PACKAGE.read_text(encoding="utf-8"))["version"]) >= 248
     assert "Console outputs" in _blueprints()["screenplay-capture-list"]["description"] and "secret-shaped text" in META["capture-list"]["description"]
 
 

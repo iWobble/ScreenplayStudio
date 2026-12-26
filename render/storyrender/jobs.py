@@ -649,16 +649,29 @@ def _attach_tag(creds, tag_id: str, entry_id: str) -> None:
 @job_kind(
     "import-voices",
     description="Bring the voices on the workspace's ElevenLabs key into Marvin as voice records, with a preview clip to hear and the labels (gender, age, accent, style) as tags. Voices already imported are left alone",
-    inputs={"search": {"type": "string", "required": False, "description": "only voices whose name or labels match this (leave blank for all)"}},
+    inputs={
+        "search": {"type": "string", "required": False, "description": "only voices whose name or labels match this (leave blank for all)"},
+        "listing": {
+            "type": "object",
+            "required": False,
+            "description": "the voices, as the ElevenLabs integration's list-voices action answers ({voices: [...]}). The workflow fetches them inside Marvin, so this worker needs no admin rights. Left out, the worker asks the integration itself, which needs an admin's token.",
+        },
+    },
     produces=["audio/mpeg"],
 )
 def import_voices(job: dict, ctx: Context) -> dict:
-    """New ElevenLabs voices → `voice` records (create only, matched by ElevenLabs voice id, so running it again adds just the new ones)."""
+    """New ElevenLabs voices → `voice` records (create only, matched by ElevenLabs voice id, so running it again adds just the new ones).
+
+    The list comes with the job (`args.listing`, put there by the workflow's own list-voices step, which runs in Marvin with the author's rights) so a
+    worker whose token is capped at Editor can run it. A job without one (an older workflow, or queued by hand) calls the integration itself, which
+    Marvin allows an admin's token only."""
     args = (job.get("args") or {}) if isinstance(job.get("args"), dict) else {}
-    term = voices.search_term(args.get("search"))
-    asked = {"limit": 100, **({"search": term} if term else {})}
-    out = _integration_action(ctx.creds, "elevenlabs", "list_voices", asked)
-    listed = ((out or {}).get("result") or out or {}).get("voices") or []
+    listed = voices.listed_in(args.get("listing"))
+    if listed is None:
+        term = voices.search_term(args.get("search"))
+        asked = {"limit": 100, **({"search": term} if term else {})}
+        out = _integration_action(ctx.creds, "elevenlabs", "list_voices", asked)
+        listed = ((out or {}).get("result") or out or {}).get("voices") or []
     ctx.note(f"{len(listed)} voices on the key")
     rows = marvin_api.entries(ctx.creds)
     known = {str((e.get("dataJson") or {}).get("elevenlabs_voice_id")) for e in rows if (e.get("dataJson") or {}).get("elevenlabs_voice_id")}

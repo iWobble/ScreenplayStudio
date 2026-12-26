@@ -46,6 +46,19 @@ def new_voices(listed: list[dict], known_ids: set[str]) -> list[dict]:
     return [v for v in listed if v.get("voice_id") and v["voice_id"] not in known_ids]
 
 
+def listed_in(listing: object) -> "list | None":
+    """The voices a job was handed (`args.listing`): what the ElevenLabs integration's list-voices action answers, `{voices: [...]}`, or the same inside
+    `{ok, result: {...}}` as the integrations API wraps it. None when there is no usable list (nothing given, or a template left unfilled), so the job
+    asks the integration itself; an empty list is an answer (a key with no voices)."""
+    if not isinstance(listing, dict):
+        return None
+    inner = listing.get("result")
+    for holder in (inner if isinstance(inner, dict) else None, listing):
+        if isinstance(holder, dict) and isinstance(holder.get("voices"), list):
+            return holder["voices"]
+    return None
+
+
 def search_term(raw: object) -> str:
     """The optional search from a job's args: blank, missing, or a template left unfilled ("${inputs.search}") is no search."""
     text = str(raw or "").strip()

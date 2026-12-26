@@ -29,6 +29,7 @@ class FakeMarvin(BaseHTTPRequestHandler):
     attached: list = []
     previews_asked: list = []
     drop_next: int = 0  # answers to throw away (the connection dropped) before one is given
+    admin_only: bool = False  # the integrations API refuses the caller (403), as it does a worker whose token is capped below Admin
 
     def _json(self, status, body):
         self.send_response(status)
@@ -41,6 +42,8 @@ class FakeMarvin(BaseHTTPRequestHandler):
         if self.path == "/api/platform/entry-types":
             return self._json(200, [{"id": "type-voice", "slug": "voice"}, {"id": "type-story", "slug": "story"}])
         if self.path == "/api/groups/integrations":
+            if FakeMarvin.admin_only:
+                return self._json(403, {"detail": "ADMIN or OWNER role required."})
             return self._json(200, FakeMarvin.integrations)
         if self.path.startswith("/preview/"):
             FakeMarvin.previews_asked.append(self.path)
@@ -56,6 +59,8 @@ class FakeMarvin(BaseHTTPRequestHandler):
             self.connection.close()  # the connection drops after the request was sent
             return
         if self.path == "/api/groups/integrations/int-1/actions/list_voices":
+            if FakeMarvin.admin_only:
+                return self._json(403, {"detail": "ADMIN or OWNER role required."})
             FakeMarvin.action_calls.append(json.loads(body))
             return self._json(200, FakeMarvin.action_answer or {"ok": True, "result": {"voices": FakeMarvin.voices}})
         if self.path == "/api/platform/tags":
@@ -107,7 +112,7 @@ def marvin(monkeypatch):
         voice("v1", "Roger - Laid-Back, Casual", gender="male", age="middle_aged", accent="american"),
         voice("v2", "Sarah", gender="female", age="young", accent="american"),
     ]
-    FakeMarvin.action_answer, FakeMarvin.drop_next = None, 0
+    FakeMarvin.action_answer, FakeMarvin.drop_next, FakeMarvin.admin_only = None, 0, False
     FakeMarvin.action_calls, FakeMarvin.created, FakeMarvin.uploads, FakeMarvin.tags, FakeMarvin.attached, FakeMarvin.previews_asked = [], [], [], {}, [], []
     monkeypatch.setattr(marvin_api, "ATTEMPTS", 3)
     monkeypatch.setattr(marvin_api.time, "sleep", lambda _s: None)
@@ -190,3 +195,70 @@ def test_a_dropped_connection_while_listing_the_voices_is_tried_again(marvin):
 
     assert done["status"] == "done", done.get("log")
     assert len(FakeMarvin.action_calls) == 1 and done["result"]["created"] == ["Roger - Laid-Back, Casual", "Sarah"]
+
+
+# -- v249: the workflow hands the job the list, so a worker capped at Editor can run it --------------------------------------------------------
+
+
+def test_a_list_handed_with_the_job_is_used_and_the_admin_only_integrations_api_is_never_called(marvin):
+    FakeMarvin.admin_only = True  # a worker capped at Editor: any call to the integrations API would be refused
+
+    done = run(marvin, {"listing": {"voices": FakeMarvin.voices, "has_more": False, "configured": None}})
+
+    assert done["status"] == "done", done.get("log")
+    assert done["result"] == {"listed": 2, "created": ["Roger - Laid-Back, Casual", "Sarah"], "already": 0}
+    assert FakeMarvin.action_calls == []
+    assert [c["slug"] for c in FakeMarvin.created] == ["voice-roger", "voice-sarah"]
+    assert len(FakeMarvin.uploads) == 2  # the preview clips came from ElevenLabs' public addresses, not from the integrations API
+
+
+def test_the_list_may_come_wrapped_as_the_integrations_api_wraps_it(marvin):
+    FakeMarvin.admin_only = True
+
+    done = run(marvin, {"listing": {"ok": True, "result": {"voices": [FakeMarvin.voices[1]]}}})
+
+    assert done["status"] == "done" and done["result"]["created"] == ["Sarah"] and FakeMarvin.action_calls == []
+
+
+def test_an_empty_list_is_an_answer_not_a_reason_to_ask_again(marvin):
+    FakeMarvin.admin_only = True
+
+    done = run(marvin, {"listing": {"voices": []}})
+
+    assert done["status"] == "done" and done["result"] == {"listed": 0, "created": [], "already": 0} and "No new voices" in done["log"]
+
+
+@pytest.mark.parametrize("listing", [{}, {"voices": "not a list"}, {"result": {"nothing": 1}}])
+def test_a_listing_with_no_voices_in_it_falls_back_to_asking_the_integration(marvin, listing):
+    done = run(marvin, {"search": "sarah", "listing": listing})
+
+    assert done["status"] == "done" and FakeMarvin.action_calls == [{"limit": 100, "search": "sarah"}]
+
+
+def test_a_job_with_no_list_still_needs_an_admin_token_as_before(marvin):
+    FakeMarvin.admin_only = True
+
+    done = run(marvin)
+
+    assert done["status"] == "failed" and "403" in done["log"] and FakeMarvin.created == []
+
+
+def test_the_contract_says_the_list_is_optional_and_an_object():
+    (contract,) = worker_jobs.describe_kinds(["import-voices"])
+
+    assert contract["inputs"]["listing"]["required"] is False and contract["inputs"]["listing"]["type"] == "object"
+    assert contract["inputs"]["search"]["required"] is False
+
+
+def test_the_workflow_lists_the_voices_inside_marvin_and_gives_the_job_the_answer():
+    import pathlib
+
+    package = json.loads((pathlib.Path(__file__).resolve().parents[2] / "docs" / "screenplay-studio.marvin-package.json").read_text(encoding="utf-8"))
+    workflow = next(b for b in package["blueprints"] if b.get("slug") == "screenplay-import-voices")
+    steps = workflow["payload"]["definition"]["actions"]
+
+    listing, queue = steps
+    assert (listing["kind"], listing["integration"], listing["action"], listing["id"]) == ("integration", "elevenlabs", "list_voices", "list")
+    assert listing["args"] == {"limit": 100, "search": "${input.search}"}
+    assert queue["kind"] == "entry" and queue["data"]["kind"] == "import-voices" and queue["data"]["status"] == "queued"
+    assert queue["data"]["args"] == {"search": "${input.search}", "listing": "${steps.list.output}"}  # the step's answer rides on the job

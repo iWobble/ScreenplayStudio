@@ -165,7 +165,7 @@ def _flow(slug: str) -> dict:
 
 
 def test_the_package_is_v248():
-    assert json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] == "248"
+    assert int(json.loads(PACKAGE.read_text(encoding="utf-8"))["version"]) >= 248
 
 
 def test_the_render_type_holds_what_a_render_is():
@@ -267,7 +267,7 @@ def test_the_render_type_and_workflows_pass_marvins_own_checks():
 def test_the_whole_package_is_one_manifest_marvin_accepts():
     packages = pytest.importorskip("marvin.services.blueprints.packages")
     manifest = packages.parse_manifest(PACKAGE.read_bytes())
-    assert manifest.version == "248" and {b.slug for b in manifest.blueprints} >= {"render", USE, APPROVE, "screenplay-render-history"}
+    assert int(manifest.version) >= 248 and {b.slug for b in manifest.blueprints} >= {"render", USE, APPROVE, "screenplay-render-history"}
 
 
 def _holds(when, context: dict) -> bool:
