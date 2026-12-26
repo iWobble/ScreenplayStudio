@@ -245,10 +245,10 @@ def test_a_beat_with_steps_is_never_sent_to_be_drawn():
         assert {"field": "terminal_steps", "op": "missing"} in where and {"field": "screen", "op": "missing"} in where, slug
 
 
-def test_the_package_is_v246_and_the_capture_list_says_what_it_does_now():
+def test_the_package_is_v247_and_the_capture_list_says_what_it_does_now():
     from marvin_worker.jobs import META
 
-    assert json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] == "246"
+    assert json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] == "247"
     assert "Console outputs" in _blueprints()["screenplay-capture-list"]["description"] and "secret-shaped text" in META["capture-list"]["description"]
 
 

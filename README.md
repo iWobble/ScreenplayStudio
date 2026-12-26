@@ -2,7 +2,7 @@
 
 Take a story from an idea and a screenplay to a narrated, illustrated video, in a [Marvin](https://github.com/InnerOpen/marvin) workspace. Marvin keeps the story, its cast, its lines and the approvals; Screenplay Studio is what makes them work together: a **package** of record types and workflows, **workers** that do the heavy jobs (ffmpeg, transcription, the screenplay), a **container image** that holds them, and **skills** that teach an AI assistant the format and the flow.
 
-It is the pipeline, not any one world. A *world* (for example Storyworld, a recurring miniature cast) is just records inside it: a `world`, its actors, its stories.
+It is the pipeline, not any one world. A *world* (for example Storyworld, a recurring miniature cast) is just records inside it: a `world`, its actors, its stories. A world is for the AI's pictures only and is optional: a film made of screenshots, clips, terminal clips and recorded voices needs no world, actor, setting or premise.
 
 ```
 idea -> screenplay (Fountain) -> Marvin records -> casting -> stills + voices -> filmstrip (approve) -> video
@@ -30,6 +30,15 @@ The story's Fountain is the one place the content is written: by you or by an AI
 ## Status
 
 Built and used on one real story. Known rough edges: package upgrades do not change record types that already exist (a new field is added to a live type by hand); the generic Marvin worker the image is built on is a separate repository; image generation and voices go through Marvin's OpenAI Images and ElevenLabs integrations and cost credit, so every spend asks for approval first.
+
+## Existing workspaces: untick Required
+
+From v247 a world is optional: it feeds the AI's picture prompts only, so a film made of screenshots, clips, terminal clips and recorded voices needs no world, actor, setting or premise. A fresh install has no field that asks for a world. A package update, though, adds and replaces guided setups, workflows and views but never changes a field a record type already has, so a workspace installed earlier keeps two fields as they were. In each such workspace (Workspace settings, Content Model, Entry types, then the type; a required field shows a `*` after its type) untick **Required field** on:
+
+1. **Actor**, the field **World (world entry slug)** (`world`). Until then an actor cannot be made without a world.
+2. **World**, the field **Slug** (`slug`), if it still shows the `*` (v244 stopped declaring it required, but an older workspace keeps it): until then a world cannot be made with just a title. A world made with the guided setup is unaffected; it fills the slug in.
+
+Save the type after each. Nothing else asks for a world: a story's, a series' and the world's other fields are optional already. The updated Narrate a story setup (its World step can be skipped), the readiness check and the import arrive with the package update and a rebuilt worker image.
 
 ## Tests
 

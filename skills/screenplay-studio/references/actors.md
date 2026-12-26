@@ -1,6 +1,8 @@
 # Actors, characters and casting
 
-Three records, kept apart. An **actor** belongs to the *world's troupe*: the look that stays the same in every role. A **character** (`cast-member`) is that actor in **one story**: a role, a costume and props. A **casting** is the search for who plays a role: the candidate actor, how well they fit, a screen test, and whether they were chosen or passed. The same actor can play a different character in the next story. A peg leg or a false beard is a costume or prop of the character, not part of the actor. The narrator can be a **voice-only** character with no picture.
+Casting is for stories whose pictures the AI draws. A film of screenshots, clips, terminal clips and recorded voices needs no actor and no world: give each speaker's Character a voice directly (the import links a voice named for the speaker), and the readiness check asks for an actor and a master picture only when a beat is one the AI will draw.
+
+Three records, kept apart. An **actor** belongs to the *world's troupe* (its `world` is optional; the base sheet and the style a sheet is made with come from it): the look that stays the same in every role. A **character** (`cast-member`) is that actor in **one story**: a role, a costume and props. A **casting** is the search for who plays a role: the candidate actor, how well they fit, a screen test, and whether they were chosen or passed. The same actor can play a different character in the next story. A peg leg or a false beard is a costume or prop of the character, not part of the actor. The narrator can be a **voice-only** character with no picture.
 
 ## Bases belong to the world
 
@@ -13,7 +15,7 @@ Fill the `actor` fields from the actor's picture and the brief. Leave a field em
 | Field | What goes in it |
 |---|---|
 | `title` | the actor's name (the slug is the name in lower case) |
-| `world` | the world's slug |
+| `world` | the world's slug (optional: an actor's sheet is made on the world's base sheet, so only an actor to be drawn needs one) |
 | `base` | one of the world's bases |
 | `presence` | `on screen`, or `voice only` for a voice actor (no picture; use a shared featureless placeholder as the `general_view`) |
 | `age` | years, only when set |

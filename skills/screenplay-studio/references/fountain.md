@@ -262,7 +262,7 @@ FADE OUT.
 4. No capitals line stands above action; no heading lacks INT./EXT. (the import's report, under **Check:**, names each such line by its number and says how to fix it: a capitals line alone or ending in a full stop is read as a speaker, so start it with `!`; a place-and-time line without INT./EXT. is not a scene)
 5. Every silent picture that should not be 4 seconds has a `[[Hold:]]`; every sound that matters has a `[[Sound:]]`.
 6. A page break `===` sits wherever the picture must change.
-7. **Check it** (next section), then run the import as a **preview**: it reports chapters, beats, lines, Characters, scenes, sounds, and what the story still lacks (World, Setting, Premise), before anything is made.
+7. **Check it** (next section), then run the import as a **preview**: it reports chapters, beats, lines, Characters, scenes, sounds, and, when some beat is one the AI will draw, what the story still lacks (World, Setting, Premise; a film of screenshots, clips and terminal beats lacks none), before anything is made.
 
 ## 11. Editing a Fountain with an AI
 
