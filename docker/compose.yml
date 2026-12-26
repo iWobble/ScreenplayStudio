@@ -20,12 +20,15 @@ services:
   runner:
     <<: *worker
     container_name: desktop-runner
-    user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"   # the folder below is yours, so the worker writes to it as you: export STUDIO_UID=$(id -u) STUDIO_GID=$(id -g)
+    user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"   # only matters for the opt-in folder copy below, which is yours, so the worker writes to it as you: export STUDIO_UID=$(id -u) STUDIO_GID=$(id -g)
     environment:
       WORKER_NAME: desktop-runner
+      STUDIO_OUT_DIR: ""   # no folder copy of a render: the video is an asset on the story in Marvin. (The image's own default is /out, so this empty value is what keeps the copy off.)
       WORKER_KINDS: audio-cut,script,filmstrip,import-voices,import-beats,check-ready,capture-list,cut-in-screens,report-heard,check-fountain,write-beat-details,check-revision,apply-revision,render,convert-audio,measure-audio,measure-level,describe-audio,make-waveform,describe-video
-    volumes:
-      - ${STUDIO_OUT:-${HOME}/screenplay-studio-out}:/out   # full-quality renders land here
+    # Opt in to ALSO keeping every full-quality render in a folder on this machine (docker/README.md, "Keep a full-quality copy in a folder"): set
+    # STUDIO_OUT_DIR to /out above instead of "", and uncomment these two lines.
+    # volumes:
+    #   - ${STUDIO_OUT:-${HOME}/screenplay-studio-out}:/out
 
   transcriber:
     <<: *worker

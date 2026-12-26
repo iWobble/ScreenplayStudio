@@ -23,7 +23,7 @@ The workers only reach **out** to Marvin and poll for `job` records; nothing lis
 ```
 docker/build.sh                                  # builds marvin-worker-base (../MarvinWorker), marvin-media-worker:m<N> (../MarvinMedia), then screenplay-studio-worker:v<package version>
 STUDIO_SKIP_MEDIA=1 docker/build.sh              # or on the marvin-media-worker:m<N> already built (MEDIA_VERSION=m<N> picks another)
-mkdir -p ~/.config/screenplay-studio ~/screenplay-studio-out
+mkdir -p ~/.config/screenplay-studio
 cp docker/worker.env.example ~/.config/screenplay-studio/worker.env   # fill in MARVIN_USER_TOKEN; keep it out of the repository (chmod 600)
 docker volume create transcribe-models
 export STUDIO_ENV_FILE=~/.config/screenplay-studio/worker.env STUDIO_VERSION=v33 STUDIO_UID=$(id -u) STUDIO_GID=$(id -g)
@@ -32,7 +32,19 @@ docker logs -f desktop-runner                    # or desktop-transcriber
 docker exec -it desktop-runner bash              # a shell inside it
 ```
 
-- **Full-quality renders** are kept in `~/screenplay-studio-out` (the runner runs as your user so it can write there). Marvin gets a smaller 720x1280 copy by default, because its upload limit is 100 MB; `quality: full` uploads the 1080x1920 file when it fits.
+- **Renders stay inside Marvin.** The video is an asset on the story; no copy is written to a folder on this machine. Marvin gets a smaller 720x1280 copy by default, because its upload limit is 100 MB; `quality: full` uploads the 1080x1920 file when it fits.
+- **Keep a full-quality copy in a folder (opt-in).** The `render` job also copies the full-quality file to the folder `STUDIO_OUT_DIR` names, when that variable is set (not for drafts). The image's default is `/out`, so the compose file sets it to an empty value for the runner, which turns the copy off. To turn it on, make the folder, set `STUDIO_OUT_DIR: /out` in the runner's `environment` and uncomment the `volumes` example under it (the runner runs as your user, `STUDIO_UID`/`STUDIO_GID`, so it can write there):
+
+  ```
+  mkdir -p ~/screenplay-studio-out
+  ```
+  ```yaml
+      environment:
+        STUDIO_OUT_DIR: /out
+      volumes:
+        - ${STUDIO_OUT:-${HOME}/screenplay-studio-out}:/out
+  ```
+  A copy that cannot be written (a folder the worker's user may not write to) is noted on the job and never fails the video. The `endpoint` service still mounts `/out`.
 - **The transcription model** is downloaded the first time and kept in the `transcribe-models` volume (`/models`, the same folder in every worker image: the Media worker and the local voice worker use this volume too). While it downloads, the Workers page says `busy: downloading model`, so a first transcription is not mistaken for a worker that has gone offline.
 - **No Node in the image.** The base image has none, and no Marvin CLI: a job talks to Marvin with `marvin_api` (`import-voices` too).
 - **After changing the code**, rebuild with `docker/build.sh` and `docker compose up -d --force-recreate`. A running container keeps the code it was built with.
