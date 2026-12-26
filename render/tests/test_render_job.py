@@ -16,11 +16,14 @@ needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("
 class Marvin:
     """Stands in for Marvin: pull makes the demo project, uploads and writes are recorded."""
 
-    def __init__(self, tmp_path, monkeypatch, beats=(), old_video=None, refuse_upload=False):
+    def __init__(self, tmp_path, monkeypatch, beats=(), old_video=None, refuse_upload=False, renders=(), no_render_type=False, refuse_entry=None):
         self.beats = {slug: {"id": f"id-{slug}", "slug": slug, "dataJson": {"story": "s", "status": status}} for slug, status in beats}
         self.story = {"id": "e0", "slug": "s", "dataJson": {"video": old_video}}
         self.uploads, self.updated, self.deleted = [], [], []
         self.refuse = refuse_upload
+        self.renders = {slug: {"id": f"id-{slug}", "slug": slug, "dataJson": dict(data)} for slug, data in renders}  # the story's render entries
+        self.created = []  # render entries the job made, as Marvin took them
+        self.no_render_type, self.refuse_entry = no_render_type, refuse_entry  # a workspace without the type; an exception the create raises
         self.assets, self.refuse_trash = [], set()  # the library newest first, and asset ids whose DELETE fails
         project = demo.make(tmp_path / "demo", size=(360, 640))
 
@@ -40,6 +43,8 @@ class Marvin:
         monkeypatch.setattr(jobs.marvin_api, "request", self.request)
 
     def query(self, creds, spec, limit=100):
+        if spec.get("entry_type") == "render":  # the story's render entries, as Marvin's data filter finds them
+            return [r for r in self.renders.values() if all(r["dataJson"].get(k) == v for k, v in (spec.get("data") or {}).items())]
         if "entries" in spec:
             return [self.story]
         return list(self.beats.values())
@@ -48,15 +53,26 @@ class Marvin:
         if self.refuse:
             raise jobs.marvin_api.MarvinError("413 too large")
         self.uploads.append((Path(file).name, Path(file).stat().st_size, kw))
-        return {"id": "asset-new", "publicUrl": "https://assets.example/v.mp4"}
+        return {"id": "asset-srt" if kw["mime"] == "application/x-subrip" else "asset-new", "publicUrl": "https://assets.example/v.mp4"}
 
     def update(self, creds, slug, changes):
         self.updated.append((slug, changes))
-        if slug in self.beats:
-            self.beats[slug]["dataJson"].update(changes)
+        for held in (self.beats, self.renders):
+            if slug in held:
+                held[slug]["dataJson"].update(changes)
         return {}
 
     def request(self, creds, path, **kw):
+        if path == "/api/platform/entry-types":
+            return json.dumps([{"slug": "job", "id": "t-job"}, *([] if self.no_render_type else [{"slug": "render", "id": "t-render"}])]).encode()
+        if path == "/api/platform/entries" and kw.get("method") == "POST":
+            if self.refuse_entry:
+                raise self.refuse_entry
+            body = json.loads(kw["data"])
+            row = {"id": f"id-{body['slug']}", "slug": body["slug"], "title": body["title"], "entryTypeId": body["entryTypeId"], "dataJson": body["dataJson"]}
+            self.created.append(row)
+            self.renders[row["slug"]] = row
+            return json.dumps(row).encode()
         if kw.get("method") != "DELETE":  # a listing of the library (the looks at some beats)
             return json.dumps(self.assets).encode()
         if path.rsplit("/", 1)[-1] in self.refuse_trash:

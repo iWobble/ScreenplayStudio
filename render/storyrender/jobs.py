@@ -15,7 +15,7 @@ from pathlib import Path
 from marvin_worker import marvin_api
 from marvin_worker.jobs import Context, JobError, job_kind
 
-from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, cut_ins, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, script, secret_check, validate, video_notes, voices, waveform
+from . import audio_convert, audio_measure, beat_import, build, capture, captions, cards, chapters, clip, cut_ins, ffmpeg, filmstrip, formats, fountain, manifest, marvin_pull, numbering, ready, renders, script, secret_check, validate, video_notes, voices, waveform
 from . import lines as speech_lines
 from .looks import trash_old_looks
 
@@ -1990,11 +1990,11 @@ PREVIEW_SCALE = "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'"
 PREVIEW_ENCODE = ["-c:v", "libx264", "-crf", "22", "-preset", "medium", "-maxrate", "2.2M", "-bufsize", "4.4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k"]
 
 
-def _keep_subtitles(ctx: Context, story: str, name: str, title: str, text: str) -> None:
+def _keep_subtitles(ctx: Context, story: str, name: str, title: str, text: str) -> "str | None":
     """The captions as a subtitle file (SubRip) kept on the story as `subtitles`, for a platform that takes them as a file; the previous one goes to
-    the Trash. A story with no captions gets none, and a failure here never fails a video that was made."""
+    the Trash. Returns the file's asset id. A story with no captions gets none (None), and a failure here never fails a video that was made."""
     if not text.strip():
-        return
+        return None
     file = ctx.work / f"{name}.srt"
     file.write_text(text, encoding="utf-8")
     try:
@@ -2007,8 +2007,10 @@ def _keep_subtitles(ctx: Context, story: str, name: str, title: str, text: str) 
             except marvin_api.MarvinError:
                 pass  # an old file that cannot be trashed must not fail the render
         ctx.note("kept the captions as a subtitle file on the story")
+        return str(asset["id"])
     except marvin_api.MarvinError as e:
         ctx.note(f"could not keep the subtitle file ({e})")
+        return None
 
 
 def _no_stills(shots: list[str]) -> str:
@@ -2025,18 +2027,19 @@ def _no_stills(shots: list[str]) -> str:
 
 @job_kind(
     "render",
-    description="Make a story's video from its approved stills and recorded lines (1080x1920, captions burned in) and keep it on the story as `video`. By default a smaller copy (720 on the short side, in the film's own shape) goes to Marvin (its upload limit is 100 MB) and the full-quality file is kept in the worker's output folder; `approve_beats` first marks every beat of the story approved, which is what approving the filmstrip means",
+    description="Make a story's video from its approved stills and recorded lines (1080x1920, captions burned in) and keep it on the story as `video`, and as a `render` entry of its own (the story's history of renders). By default a smaller copy (720 on the short side, in the film's own shape) goes to Marvin (its upload limit is 100 MB) and the full-quality file is kept in the worker's output folder; `approve_beats` first marks every beat of the story approved, which is what approving the filmstrip means",
     inputs={
         "story": {"type": "string", "description": "the story entry's slug"},
         "quality": {"type": "string", "required": False, "description": "draft: a quick look to check an overlay or a level (fast encode, a small copy in the film's own shape, replaces the story's video; no full-quality file is kept). preview (default): upload a copy 720 on the short side. full: upload the 1080x1920 file (Marvin refuses an upload over its asset limit, 100 MB by default)"},
-        "beats": {"type": "string", "required": False, "description": "only these beats, as a quick look: 3, 2-4, 1,3,5 or 4a (an inserted beat). Always a draft; it is kept as its own video file and never replaces the story's video"},
+        "beats": {"type": "string", "required": False, "description": "only these beats, as a quick look: 3, 2-4, 1,3,5 or 4a (an inserted beat). Always a draft; it is kept as its own video file and a `render` entry of quality look, and never replaces the story's video"},
         "approve_beats": {"type": "string", "required": False, "description": "yes: mark every beat of the story approved before rendering"},
     },
     produces=["video/mp4"],
     needs=["ffmpeg"],
 )
 def render_video(job: dict, ctx: Context) -> dict:
-    """The story as a vertical narrated video, kept as the story's `video`; the previous one goes to the Trash."""
+    """The story as a vertical narrated video, kept as the story's `video` (the previous one goes to the Trash) and as a `render` entry (the earlier
+    render's entry becomes superseded)."""
     story, name, args = story_of(job), job["job"], job.get("args") or {}
     only = str(args.get("beats") or "").strip()  # a quick look at some beats: 3, 2-4, 1,3,5
     if _yes(args.get("approve_beats")) and not only:
@@ -2109,11 +2112,27 @@ def render_video(job: dict, ctx: Context) -> dict:
             pass  # an old copy that cannot be trashed must not fail a video that was made
     if only:  # looks at some beats pile up: the story's older ones beyond the newest few go to the Trash
         trash_old_looks(ctx, story, asset["id"])
+    subtitles = None
     if not only:  # a look at some beats makes no subtitle file of its own
-        _keep_subtitles(ctx, story, name, title, captions.srt(manifest.plan(m)))
+        subtitles = _keep_subtitles(ctx, story, name, title, captions.srt(manifest.plan(m)))
     story_data = (next(iter(marvin_api.query(ctx.creds, {"entries": story}, limit=1)), None) or {}).get("dataJson") or {}
+    kept_as = renders.quality_of(quality, draft, only)  # the render is also an entry of its own, whatever happens to the story's video later
+    entry = renders.file_render(
+        ctx,
+        story=story,
+        job=name,
+        title=title,
+        asset=asset["id"],
+        subtitles=subtitles,
+        seconds=made["measured_seconds"],
+        shots=made["shots"],
+        quality=kept_as,
+        beats=only,
+        settings={"captions": str((m.caption or {}).get("style") or "classic") != "none", "format": str(story_data.get("format") or formats.DEFAULT_SHAPE), "size": f"{m.size[0]}x{m.size[1]}", **({"beats": only} if only else {})},
+        replaced=before,
+    )
     warning = None if only else formats.length_warning(made["measured_seconds"], story_data)  # past what the platform takes, in plain words
     note = f"{made['measured_seconds']} s, {made['shots']} shots." + (f" Full-quality file: {kept}." if kept else "") + (f" {warning}" if warning else "")
     if pulled["not_recorded"]:
         note += f" Not recorded yet, so left out: {', '.join(pulled['not_recorded'])}."
-    return {"result": {"video": asset["id"], "url": asset.get("publicUrl"), "seconds": made["measured_seconds"], "shots": made["shots"], "quality": "full" if quality == "full" and not only else "draft" if draft else "preview", "kept": kept, **({"beats": only} if only else {}), **({"warning": warning} if warning else {})}, "log": note}
+    return {"result": {"video": asset["id"], "url": asset.get("publicUrl"), "seconds": made["measured_seconds"], "shots": made["shots"], "quality": "full" if quality == "full" and not only else "draft" if draft else "preview", "kept": kept, **({"beats": only} if only else {}), **({"render": entry} if entry else {}), **({"warning": warning} if warning else {})}, "log": note}
