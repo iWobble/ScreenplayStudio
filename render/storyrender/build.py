@@ -590,25 +590,34 @@ def _body(clip: Path, frames: int, edge: Edges, out: Path, *, draft: bool) -> Pa
     return out
 
 
-def _video_parts(clips: list[Path], timeline: Timeline, edges: list[Edges], work: Path, fps: int, *, draft: bool) -> list[Path]:
+def _video_parts(clips: list[Path], timeline: Timeline, edges: list[Edges], work: Path, fps: int, *, draft: bool) -> tuple[list[Path], list[float] | None]:
     """The clips to join: as they are for cuts and dips, and with the dissolves cut in where there are any (their bodies, and a short segment of
-    cross-fade between each pair)."""
+    cross-fade between each pair). With dissolves each piece's exact length comes too (its frames over the frame rate), for `_join` to state: the
+    pieces are cut by frame count, and the length their files give for themselves is not to be trusted (see `_join`). Cuts and dips: None, as ever."""
     if not any(e.blend_in or e.blend_out for e in edges):
-        return clips
+        return clips, None
     parts: list[Path] = []
+    seconds: list[float] = []
     for i, clip in enumerate(clips):
         frames = clip_frames(timeline.pictures[i], fps)
         if i > 0 and edges[i].blend_in:
             seg = work / f"dissolve{i:03d}.mp4"
             _dissolve(clips[i - 1], clip, clip_frames(timeline.pictures[i - 1], fps), edges[i].blend_in, fps, seg, draft=draft)
             parts.append(seg)
+            seconds.append(2 * edges[i].blend_in / fps)
         parts.append(_body(clip, frames, edges[i], work / f"body{i:03d}.mp4", draft=draft))
-    return parts
+        seconds.append((frames - edges[i].blend_in - edges[i].blend_out) / fps)
+    return parts, seconds
 
 
-def _join(files: list[Path], out: Path, work: Path, *, kind: str) -> None:
+def _join(files: list[Path], out: Path, work: Path, *, kind: str, seconds: list[float] | None = None) -> None:
+    """Join files end to end without re-encoding. By default each file's own length says where the next begins. `seconds` states every file's length
+    instead (a `duration` line in the list): ffmpeg 7 writes a piece cut by frame count (the bodies between dissolves) one frame short in its file
+    header, so the next piece began a frame early, two frames shared a time, and everything after a dissolve ran early against the sound."""
     listing = work / f"{kind}.txt"
-    listing.write_text("".join(f"file '{f}'\n" for f in files))
+    lengths = seconds if seconds is not None else [None] * len(files)
+    assert len(lengths) == len(files), "a length for every file, or none"
+    listing.write_text("".join(f"file '{f}'\n" + (f"duration {s:.6f}\n" if s is not None else "") for f, s in zip(files, lengths, strict=True)))
     ffmpeg.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
 
 
@@ -627,7 +636,8 @@ def render(manifest: Manifest, out: Path, *, draft: bool = False, keep: Path | N
             clip = work / f"clip{i:03d}.mp4"
             _clip(planned, size, fps, clip, draft=draft, edge=edges[i])
             clips.append(clip)
-        _join(_video_parts(clips, timeline, edges, work, fps, draft=draft), work / "video.mp4", work, kind="video")
+        parts, lengths = _video_parts(clips, timeline, edges, work, fps, draft=draft)
+        _join(parts, work / "video.mp4", work, kind="video", seconds=lengths)
         narration(timeline, work)
         mixed = _with_ambience(timeline, work / "narration.wav", manifest.end_fade, manifest.ambience, manifest.start_fade, manifest.ambience_duck)
         if mixed != work / "narration.wav":
