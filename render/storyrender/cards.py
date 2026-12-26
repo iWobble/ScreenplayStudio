@@ -200,7 +200,7 @@ def make_info(card: dict, path: Path, size: tuple[int, int] = SIZE, icon: Path |
 
 
 CAPTURE_BACKGROUND = (31, 36, 48)
-CAPTURE_HEAD = {"screen": "SCREENSHOT NEEDED", "clip": "CLIP NEEDED", "terminal": "CONSOLE OUTPUT NEEDED"}
+CAPTURE_HEAD = {"screen": "SCREENSHOT NEEDED", "clip": "CLIP NEEDED", "terminal": "CONSOLE OUTPUT NEEDED", "terminal-clip": "TERMINAL CLIP NOT MADE YET"}
 CAPTURE_WORDS = 600  # what to capture is a sentence or two: more is cut, with an ellipsis, so the card stays a card
 
 
@@ -209,7 +209,8 @@ def make_capture_card(name: str, kind: str, words: str, path: Path, size: tuple[
     notes run, see `video_notes.terminal_card`) has not been captured yet: a dark card with SCREENSHOT NEEDED (or CLIP NEEDED, CONSOLE OUTPUT
     NEEDED), the name, what to capture as written, and the file name to save it as. Drawn with Pillow, so a quote, a colon or a percent sign in the
     words is only a character (nothing is escaped for ffmpeg). `saved` is what the last line says to save it as, when it is not just the name and its
-    ending (a terminal beat may wait for several outputs)."""
+    ending (a terminal beat may wait for several outputs). `kind` "terminal-clip" is a terminal beat whose outputs are all there and whose clip is not
+    made yet: TERMINAL CLIP NOT MADE YET, and `saved` says what makes it."""
     from PIL import Image, ImageDraw
 
     width, height = size
@@ -225,7 +226,7 @@ def make_capture_card(name: str, kind: str, words: str, path: Path, size: tuple[
         (CAPTURE_HEAD.get(kind, "NEEDED"), _font("bold", round(unit * 0.04)), (240, 180, 80)),
         (name, _font("bold", round(unit * 0.07)), (255, 255, 255)),
         (said, _font("regular", round(unit * 0.042)), (210, 214, 224)),
-        (f"save as {saved}", _font("regular", round(unit * 0.036)), (140, 148, 168)),
+        (saved if kind == "terminal-clip" else f"save as {saved}", _font("regular", round(unit * 0.036)), (140, 148, 168)),
     ]
     gap = round(unit * 0.04)
     laid = [(font, colour, _wrapped(draw, text, font, box)) for text, font, colour in parts if text]

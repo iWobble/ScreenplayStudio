@@ -125,3 +125,61 @@ def test_the_card_for_a_console_output_says_what_it_waits_for_and_each_file_to_s
 
     assert Image.open(path).size == (360, 640) and cards.CAPTURE_HEAD["terminal"] == "CONSOLE OUTPUT NEEDED"
     assert cards.make_capture_card("x", "terminal", "", tmp_path / "plain.png", (360, 640)).is_file()  # the name alone makes the file name
+
+
+# --- a terminal beat made from typed steps (v246): the card says what it waits for, first the outputs, then the clip ---------------------------
+
+TYPED = {
+    "slug": f"{S}-beat-07",
+    "dataJson": {
+        "story": S, "number": "07",
+        "terminal_steps": [
+            {"at": {"line": 1, "sentence": "Check the pump.", "offset": 1.0}, "cmd": "pump status", "save": "pump-status", "expect": "the word READY"},
+            {"at": {"line": 1, "sentence": "Check the pump.", "offset": 3.0}, "cmd": "clear; cat slides/overview.txt", "hide": True},
+        ],
+    },
+}  # fmt: skip
+
+
+def _cards(monkeypatch) -> list:
+    drawn: list = []
+
+    def card(name, kind, words, path, size=cards.SIZE, saved=""):
+        drawn.append((name, kind, words, saved))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+        return path
+
+    monkeypatch.setattr(cards, "make_capture_card", card)
+    return drawn
+
+
+def test_a_beat_with_typed_steps_and_no_text_gets_the_console_output_card_until_each_output_is_attached(marvin, tmp_path, monkeypatch):
+    drawn = _cards(monkeypatch)
+    _pull_with(marvin, tmp_path, [TYPED], placeholders=True)
+    assert drawn == [("pump-status, overview", "terminal", "Run “pump status”. It should show: the word READY. Write the text slide “overview”.", "pump-status.txt, overview.txt")]  # the slide's text is a file to come too
+    drawn.clear()
+    half = {**TYPED, "dataJson": {**TYPED["dataJson"], "terminal_outputs": {"pump-status": "asset-9"}}}
+    _pull_with(marvin, tmp_path / "half", [half], placeholders=True)
+    assert [d[1] for d in drawn] == ["terminal"]  # the slide text is still missing
+
+
+def test_with_every_output_attached_the_card_says_the_clip_is_not_made_yet_and_with_the_clip_made_there_is_no_card(marvin, tmp_path, monkeypatch):
+    drawn = _cards(monkeypatch)
+    every = {**TYPED, "dataJson": {**TYPED["dataJson"], "terminal_outputs": {"pump-status": "asset-9", "overview": "asset-10"}}}
+    result, shots = _pull_with(marvin, tmp_path, [every], placeholders=True)
+    assert drawn == [("terminal clip", "terminal-clip", "Run “pump status”. It should show: the word READY. Write the text slide “overview”.", "made by the workflow “Make this story's terminal clips”")]
+    assert shots["b07"]["still"] == "stills/b07-capture.png" and "07" in result["placeholders"]
+    assert cards.CAPTURE_HEAD["terminal-clip"] == "TERMINAL CLIP NOT MADE YET"
+    drawn.clear()
+    monkeypatch.setattr(marvin_pull.clips, "from_beat", lambda *a, **k: {"video": "video/clips/b07/clip.webm", "id": "asset-clip", "look": "full", "audio": False})  # the beat has its clip
+    _pull_with(marvin, tmp_path / "made", [every], placeholders=True)
+    assert not drawn  # a plain card carries the clip: no capture card
+
+
+def test_the_clip_card_is_drawn_with_its_own_last_line(tmp_path):
+    pytest.importorskip("PIL")
+    path = cards.make_capture_card("terminal clip", "terminal-clip", "Run “pump status”.", tmp_path / "card.png", (360, 640), saved="made by the workflow")
+    from PIL import Image
+
+    assert Image.open(path).size == (360, 640)

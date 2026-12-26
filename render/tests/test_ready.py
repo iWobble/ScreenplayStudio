@@ -321,3 +321,17 @@ def test_the_job_reads_a_film_of_terminal_beats_with_a_local_voice_and_shows_the
     assert "nobody in the cast" not in text and "expression" not in text and "focus" not in text
     assert "1 beat waits for a console output to be captured" in text
     assert "Timing: beat 01 is planned at 10:00, but the film ends at 0:" in text and done["result"]["look"] == 2  # the two looks are counted and both written (the Timing one was counted and never written before)
+
+
+def test_a_terminal_beat_waits_first_for_its_outputs_then_for_its_clip_and_a_made_clip_waits_for_nothing():
+    steps = [{"at": {"line": 1, "sentence": "Check it.", "offset": 1.0}, "cmd": "pump status", "save": "pump-status"}, {"at": {"line": 1, "offset": 3.0}, "cmd": "clear; cat slides/overview.txt", "hide": True}]
+    where = lambda **more: [f[2] for f in run(story={**GOOD["story"], "slug": "s"}, beats=[SCREEN_BEAT, {**TERMINAL_BEAT, "terminal_steps": steps, **more}], scenes=SCENES_TWO, sounds=[SCORE_PLACEHOLDER]) if f[0] == "look"]  # noqa: E731
+    looks = where()
+    assert any("1 beat waits for a console output to be captured" in t and t.endswith(": 03") for t in looks) and not any("terminal clip to be made" in t for t in looks)
+    looks = where(terminal_outputs={"pump-status": "a1"})  # the slide's text is still missing
+    assert any("waits for a console output to be captured" in t for t in looks)
+    looks = where(terminal_outputs={"pump-status": "a1", "overview": "a2"})
+    assert any("1 beat has every console output and waits for the terminal clip to be made" in t and "Make this story's terminal clips" in t and t.endswith(": 03") for t in looks)
+    assert not any("console output to be captured" in t for t in looks)
+    looks = where(terminal_outputs={"pump-status": "a1", "overview": "a2"}, clip="asset-clip")
+    assert not any("console output" in t or "terminal clip" in t for t in looks)  # its clip is its picture

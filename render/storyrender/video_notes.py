@@ -6,9 +6,10 @@ line's. The import fills only what is empty; the complete script writes the note
 says, writes it again from the fields once they differ (keeping the parts typed nowhere, `stage: off`), and from the fields alone for a beat
 that has no note. A beat whose record holds none of the fields is exported as before: its note is carried as written."""
 
+import json
 import re
 
-from . import cut_ins
+from . import cut_ins, secret_check
 from . import fountain as F
 from .manifest import MAX_NUDGE
 
@@ -121,8 +122,11 @@ def terminals_in(text: str) -> list[dict]:
 
 
 def terminals_of(beat: dict, lines: "list[dict] | tuple" = ()) -> list[dict]:
-    """The Terminal notes of a beat: those in its own text (which holds its lines' notes too) and any a line holds that the beat's text does not (a
+    """The Terminal notes of a beat: its `terminal_steps` when it holds any (v246: once the import has filled them they are the beat's own, and a person
+    may have changed them), else those in its own text (which holds its lines' notes too) and any a line holds that the beat's text does not (a
     beat made before it kept its own text). A note is listed once. `lines` are the lines' data."""
+    if typed := typed_steps(beat):
+        return [note for step in typed if (note := _note_of_step(step))]
     found = terminals_in(beat.get("fountain") or "")
     for line in lines:
         for note in terminals_in(line.get("fountain") or ""):
@@ -141,11 +145,186 @@ def terminal_words(note: dict) -> str:
     return out
 
 
-def terminal_card(notes: list[dict]) -> tuple[str, str, str]:
+def terminal_card(notes: list[dict], *, made: bool = False, slides: "list[str] | tuple" = ()) -> tuple[str, str, str]:
     """What a draft's card shows for a beat that waits for a console output: its name (the names to save as), the words (what each command should
-    show) and the files to save them as, one text file for each name."""
-    saves = list(dict.fromkeys(n["save"] for n in notes if n["save"]))
-    return ", ".join(saves) or "console output", " ".join(terminal_words(n) for n in notes), ", ".join(f"{name}.txt" for name in saves) or "a text file (the note gives no name)"
+    show, and each text slide to write) and the files to save them as, one text file for each name. With `made` (every output is attached and only the clip
+    is missing) the card says which workflow makes the clip instead."""
+    saves = list(dict.fromkeys([n["save"] for n in notes if n["save"]] + list(slides)))
+    words = " ".join([*(terminal_words(n) for n in notes), *(f"Write the text slide “{name}”." for name in slides)])
+    if made:
+        return "terminal clip", words, "made by the workflow “Make this story's terminal clips”"
+    return ", ".join(saves) or "console output", words, ", ".join(f"{name}.txt" for name in saves) or "a text file (the note gives no name)"
+
+
+# --- typed steps (v246) -------------------------------------------------------------------------------------------------------------------
+# A Terminal, Clear, Slide or Keys note after a line is one step of that beat's terminal clip: what is typed or pressed, and when (seconds after the line
+# above starts, as voice-lab's compiler reads it). The import writes the steps to the beat's `terminal_steps` in the terminal worker's own format, each
+# `at` saying which line it follows (counting from 1; 0 is the beat's head, where it counts from the picture's start), the words of that line, and the
+# offset, so the make step can turn it into seconds once the lines are recorded and a line said twice cannot be mistaken for another. The notes stay in
+# the text: both exports write them back as they were written, and the field is the master once the import has filled it. `[[Names: NS=demo | N= -n app]]`
+# are the placeholders the commands use, kept on the story as `terminal_vars`.
+
+_STEP = re.compile(r"(terminal|clear|slide|keys)\s*(?::\s*(.*))?", re.I | re.S)
+_STEP_OFFSET = re.compile(r"([+-])\s*(\d+(?:\.\d+)?|\.\d+)\s*s?", re.I)
+_NAMES = re.compile(r"names\s*:\s*(.*)", re.I | re.S)
+_VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SLIDE_COMMAND = re.compile(r"clear\s*;\s*cat\s+(\S+)")  # a Slide note as the terminal worker types it: the hidden step `clear; cat slides/<name>`
+
+
+def _step_offset(parts: list[str]) -> float:
+    """The seconds a Terminal, Clear, Slide or Keys note says (`+4s`, `-1.5s`, `+0`); 0 when it says none."""
+    for part in parts:
+        if m := _STEP_OFFSET.fullmatch(part):
+            return round(float(m.group(2)) * (-1 if m.group(1) == "-" else 1), 4)
+    return 0.0
+
+
+def step_of(words: str) -> "dict | None":
+    """A Terminal, Clear, Slide or Keys note's words (without the brackets) as a step of the terminal worker plus the offset the note gives:
+    {cmd, save?, expect?, note?, mutates?, derived?, hide?, keys?, offset}. A Terminal note keeps what `terminal_of` reads; a Clear is the hidden `clear`; a
+    Slide is the hidden `clear; cat slides/<file>`; Keys is the key. None when it is none of these or names nothing (no command, no file, no key)."""
+    m = _STEP.fullmatch(words.strip())
+    if not m:
+        return None
+    kind, body = m.group(1).lower(), m.group(2) or ""
+    parts = split(body) if body.strip() else []
+    offset = _step_offset(parts)
+    if kind == "terminal":
+        note = terminal_of(words)
+        if note is None:
+            return None
+        step: dict = {"cmd": note["command"]}
+        for key in ("save", "expect", "note"):
+            if note[key]:
+                step[key] = note[key]
+        for key in ("mutates", "derived"):
+            if note[key]:
+                step[key] = True
+    elif kind == "clear":
+        step = {"cmd": "clear", "hide": True}
+    else:
+        first = parts[0] if parts else ""
+        if not first or _STEP_OFFSET.fullmatch(first) or _TERMINAL_PART.fullmatch(first):
+            return None
+        if kind == "slide":
+            step = {"cmd": f"clear; cat slides/{first.rsplit('/', 1)[-1]}", "hide": True}
+            for part in parts[1:]:
+                if (keyed := _TERMINAL_PART.fullmatch(part)) and keyed.group(1).lower() == "note":
+                    step["note"] = keyed.group(2).strip()
+        else:
+            step = {"keys": first}
+    return {**step, "offset": offset}
+
+
+def _anchored(step: dict, line: int, sentence: str) -> dict:
+    out = {k: v for k, v in step.items() if k != "offset"}
+    return {"at": {"line": line, **({"sentence": sentence} if sentence else {}), "offset": step["offset"]}, **out}
+
+
+def _sentence(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
+def steps_of(head: str, lines: "list[tuple[str, str]] | tuple" = ()) -> list[dict]:
+    """The steps a beat's notes give, in the order written, each `{"at": {"line", "sentence", "offset"}, ...}`: the notes in the beat's head (`head`: its text
+    above its first speech) count from the picture's start (line 0), a note after a line follows that line. `lines` are (the line's words, the line's own
+    text with its notes) in order."""
+    out = [_anchored(step, 0, "") for words in notes_in(head) if (step := step_of(words))]
+    for number, (text, own) in enumerate(lines, 1):
+        out += [_anchored(step, number, _sentence(text)) for words in notes_in(trailing(own)) if (step := step_of(words))]
+    return out
+
+
+def names_in(text: str) -> dict[str, str]:
+    """The placeholders a script's `[[Names: APP=shop | NS=demo | N= -n app]]` notes give the commands, as {NAME: value} (a later note wins). A value that starts
+    with a space keeps it (`N= -n app` is ` -n app`, so `get pods{N}` reads `get pods -n app`); a part with no `=` or a name the worker would refuse is skipped."""
+    out: dict[str, str] = {}
+    for words in notes_in(text):
+        if m := _NAMES.fullmatch(words):
+            for field in split(m.group(1)):
+                key, eq, value = field.partition("=")
+                if eq and _VAR_NAME.fullmatch(key.strip()):
+                    out[key.strip()] = value if value.startswith(" ") else value.strip()
+    return out
+
+
+def typed_steps(beat: dict) -> list[dict]:
+    """The beat's `terminal_steps` as a list of steps: [] when it holds none (or not a list: a hand-typed text that is not JSON)."""
+    raw = beat.get("terminal_steps")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else []
+        except ValueError:
+            return []
+    return [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+
+
+def outputs_of(beat: dict) -> dict[str, str]:
+    """The beat's `terminal_outputs` ({save name: the library text asset that is its console output})."""
+    raw = beat.get("terminal_outputs")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return {}
+    return {str(k): str(v) for k, v in raw.items() if v} if isinstance(raw, dict) else {}
+
+
+def _note_of_step(step: dict) -> "dict | None":
+    """A step that is a command with an output to capture as the note `terminal_of` reads: not a hidden step, a typed `clear`, a key or a step that carries its own output."""
+    if not isinstance(step.get("cmd"), str) or step.get("hide") or step["cmd"].strip() in ("", "clear") or isinstance(step.get("output"), str):
+        return None
+    return {"command": step["cmd"].strip(), "save": str(step.get("save") or "").strip(), "expect": str(step.get("expect") or ""), "note": str(step.get("note") or ""),
+            "mutates": bool(step.get("mutates")), "derived": bool(step.get("derived"))}
+
+
+def slide_names(steps: list[dict]) -> list[str]:
+    """The text slides the steps show, by name without the ending, each once, in order (`clear; cat slides/loop.txt` is `loop`)."""
+    found = (SLIDE_COMMAND.fullmatch(str(s.get("cmd") or "").strip()) for s in steps if s.get("hide"))
+    return list(dict.fromkeys(m.group(1).rsplit("/", 1)[-1].removesuffix(".txt") for m in found if m))
+
+
+def slides_in(text: str) -> list[str]:
+    """The slides a piece of the Fountain shows, by name without the ending, each once (`[[Slide: loop.txt | +1.5s]]` is `loop`)."""
+    steps = [step for words in notes_in(text) if (step := step_of(words))]
+    return slide_names(steps)
+
+
+def slides_of(beat: dict, lines: "list[dict] | tuple" = ()) -> list[str]:
+    """The text slides of a beat: from its `terminal_steps` when it holds any, else from the Slide notes in its text and its lines' text."""
+    if typed := typed_steps(beat):
+        return slide_names(typed)
+    out = slides_in(beat.get("fountain") or "")
+    for line in lines:
+        out += [n for n in slides_in(trailing(line.get("fountain") or "")) if n not in out]
+    return list(dict.fromkeys(out))
+
+
+def is_terminal(beat: dict, lines: "list[dict] | tuple" = ()) -> bool:
+    """Whether a beat's picture is a terminal clip: it has steps (typed or in its text), or Terminal or Slide notes. Such a beat is never drawn by the AI."""
+    return bool(typed_steps(beat) or terminals_of(beat, lines) or slides_of(beat, lines))
+
+
+def pending_outputs(beat: dict, notes: list[dict], slides: list[str]) -> list[str]:
+    """What a beat's steps still need before its clip can be made: the save names (and slide names) with no text asset in `terminal_outputs`, and a
+    command that names no output at all (`(a command with no save: name)`)."""
+    have = outputs_of(beat)
+    need = [n["save"] for n in notes if n["save"] and n["save"] not in have] + [s for s in slides if s not in have]
+    return list(dict.fromkeys(need)) + (["(a command with no save: name)"] if any(not n["save"] for n in notes) else [])
+
+
+def terminal_to_fill(data: dict, beat: dict, *, was: "list[dict] | None" = None) -> dict:
+    """What a beat's Terminal, Clear, Slide and Keys notes give its `terminal_steps`: the steps when the field is empty, and nothing otherwise (a person's
+    edit is theirs). `was` is what the beat's text gave before a revision replaced it: a field that still says exactly that has not been touched by hand,
+    so it follows the new text. A beat with no such note gets nothing (the field stays absent: a beat with no steps is a beat like any other)."""
+    held = _lines_of(beat)
+    steps = steps_of(head_of(beat.get("fountain") or ""), [(str(ln.get("text") or ""), str(ln.get("fountain") or "")) for ln in held])
+    if not steps:
+        return {}
+    have = typed_steps(data)
+    if have and not (was is not None and have == was):
+        return {}
+    return {"terminal_steps": steps} if steps != have else {}
 
 
 # --- where a note stands ------------------------------------------------------------------------------------------------------------------
@@ -239,6 +418,7 @@ def attach(imp: dict, plan: "F.Plan", story: "dict | None" = None) -> None:
         if beat and beat.get("fountain"):
             data.update(to_fill(data, beat["fountain"]))
             data.update(timing_to_fill(data, beat, story or {}, fresh=True))
+            data.update(terminal_to_fill(data, beat))
             found = own(beat["fountain"])
             if found and cut_ins.asks_for_it(found[0]) and str(data.get("number")) not in opening and _empty(data, "cut_in"):
                 data["cut_in"] = True  # a screen or clip that gives its seconds, made now, cuts in over the narration (v245); one that exists is never changed by an import
@@ -556,6 +736,7 @@ def findings(text: str) -> list[tuple[int, str, str, str]]:
         if F._NOTE_LINE.fullmatch(ln):
             words = F._NOTE_LINE.fullmatch(ln)["text"].strip()
             out += _timing_findings(n + 1, words, spoken)
+            out += _terminal_findings(n + 1, words, spoken)
             m = _NOTE.fullmatch(words)
             if m:
                 out += _judge(n + 1, m.group(1).lower(), m.group(2), group == "screen")
@@ -595,6 +776,32 @@ def _timing_findings(row: int, words: str, spoken: bool) -> list[tuple[int, str,
     if name == "fit" and not spoken:
         return [(row, "fit-nowhere", "this Fit note has no speech above it in its picture, so it fits nothing", "put it right after the line it is for")]
     return []
+
+
+TERMINAL_KEYS = ("Ctrl+C", "Enter", "Ctrl+L")  # the keys the terminal worker presses
+
+
+def _terminal_findings(row: int, words: str, spoken: bool) -> list[tuple[int, str, str, str]]:
+    """What is worth a look in a Terminal, Clear, Slide or Keys note (v246): one that names nothing, one with no speech above it in its picture (it is
+    counted from the picture's start), a key the worker cannot press, and a command that holds something shaped like a secret."""
+    kind = _STEP.fullmatch(words.strip())
+    if not kind:
+        return []
+    name = kind.group(1).capitalize()
+    step = step_of(words)
+    what = {"Terminal": "a command", "Slide": "a file", "Keys": "a key"}.get(name)
+    if step is None:
+        if what is None:
+            return []
+        return [(row, "terminal-unread", f"this [[{name}: note names {what}, so it is only a note and nothing is typed from it", f"write it as `[[{name}: {'ls -l' if name == 'Terminal' else 'loop.txt' if name == 'Slide' else 'Ctrl+C'} | +1s]]`")]
+    out: list[tuple[int, str, str, str]] = []
+    if not spoken:
+        out.append((row, "terminal-head", f"this [[{name}: note has no speech above it in its picture, so its time counts from the start of the picture", "put it right after the line it goes with"))
+    if "keys" in step and str(step["keys"]).strip() not in TERMINAL_KEYS:
+        out.append((row, "terminal-key", f"the key {step['keys']} is not one the terminal worker presses (it presses {', '.join(TERMINAL_KEYS)})", "use one of those"))
+    if "cmd" in step and secret_check.scan(step["cmd"]):
+        out.append((row, "terminal-secret", f"this [[{name}: note holds something shaped like a secret ({secret_check.scan(step['cmd'])[0].kind}), and it would be drawn into the film", "mask it in the command (write ****), so no secret is drawn"))
+    return out
 
 
 def _judge(row: int, kind: str, body: str, again: bool) -> list[tuple[int, str, str, str]]:

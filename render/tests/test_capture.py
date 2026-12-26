@@ -58,7 +58,7 @@ def test_the_list_names_every_screen_and_clip_with_its_name_words_and_whether_it
     fake = Marvin([_beat("01", **SCREEN), _beat("02", picture="Drawn."), _beat("03", **CLIP, clip="asset-9"), _beat("04", screen="settings", capture="Settings.", still="asset-8")])
     done = _run(monkeypatch, tmp_path, fake, link="no")
     note = _note(fake)
-    assert done["result"] == {"story": "s", "needed": 1, "have": 2, "linked": 0, "ambiguous": []}
+    assert done["result"] == {"story": "s", "needed": 1, "have": 2, "linked": 0, "ambiguous": [], "refused": []}
     assert "| 01 | `login-page.png` | screenshot |" in note and "The sign-in page, with the logo." in note and "| 6 | fade |" in note and "needed" in note
     assert "| 03 | `demo-run.webm` | clip |" in note and "27" in note  # a clip's length is its trim
     assert "settings.png" in note and "02" not in [ln.split("|")[1].strip() for ln in note.split("\n") if ln.startswith("| 0")]  # a drawn beat is not listed
@@ -136,7 +136,7 @@ def test_a_terminal_note_is_a_row_with_its_command_what_it_should_show_the_name_
     assert "It changes something (mutates)" in note and note.count("mutates") == 2  # the one that changes something says so, and the others do not
     assert "| 02 | `valve-list.txt` | console output |" in note and "login-page.png" in note  # the screen is still listed
     assert "4 to capture, 0 already there (1 screenshot, 0 clips, 3 console outputs in all)." in note
-    assert done["result"] == {"story": "s", "needed": 4, "have": 0, "linked": 0, "ambiguous": []}  # the image called pump-status was not put into the terminal beat
+    assert done["result"] == {"story": "s", "needed": 4, "have": 0, "linked": 0, "ambiguous": [], "refused": []}  # the image called pump-status was not put into the terminal beat
     assert not [p for p, body in fake.patched if p.endswith("/b01")]
 
 
@@ -153,7 +153,7 @@ def test_a_terminal_note_held_only_by_a_line_is_found_and_none_is_listed_twice(m
     line["dataJson"]["fountain"] = "NARRATOR\nCheck the pump.\n\n[[Terminal: pump status | save: pump-status]]\n"  # a beat made before beats kept their own text
     fake = Marvin([_beat("01")], [line])
     _run(monkeypatch, tmp_path, fake, link="no")
-    assert _note(fake).count("`pump-status.txt`") == 1
+    assert _note(fake).count("| `pump-status.txt` |") == 1
     both = Marvin([_beat("01", fountain=line["dataJson"]["fountain"])], [line])
     _run(monkeypatch, tmp_path, both, link="no")
     assert _note(both).count("Run “pump status”") == 1  # the beat's text holds the line's, and the note is there once
@@ -178,3 +178,129 @@ def test_the_list_carries_the_out_of_reach_start(monkeypatch, tmp_path):
     fake = Marvin([_beat("01", planned_start=600, **SCREEN)], [_line("01", 1, 4.0)])
     _run(monkeypatch, tmp_path, fake, link="no")
     assert "beat 01 is planned at 10:00, but the film ends at" in _note(fake) and "600 s" not in _note(fake)
+
+
+# --- console outputs and slides: a text file of the right name is attached, checked for secrets first (v246) -----------------------------------
+
+AWS = "AK" + "IA" + "ABCDEFGHIJKLMNOP"  # made up, in two halves
+STEPS = [
+    {"at": {"line": 1, "sentence": "Check the pump.", "offset": 1.0}, "cmd": "pump status", "save": "pump-status", "expect": "the word READY"},
+    {"at": {"line": 1, "sentence": "Check the pump.", "offset": 3.0}, "cmd": "gauge read", "save": "gauge-read"},
+    {"at": {"line": 2, "sentence": "The overview.", "offset": 0.0}, "cmd": "clear; cat slides/overview.txt", "hide": True},
+]
+
+
+class TextMarvin(Marvin):
+    """The same workspace, whose library also holds text files (`files` by asset id)."""
+
+    def __init__(self, beats, lines=(), assets=(), files=None):
+        super().__init__(beats, lines, assets)
+        self.files = files or {}
+
+    def request(self, creds, path, **kw):
+        if path.startswith("/api/platform/assets/") and path.endswith("/file"):
+            return self.files[path.split("/")[4]]
+        return super().request(creds, path, **kw)
+
+
+def _text(slug: str, name: "str | None" = None, mime: str = "text/plain") -> dict:
+    return {"id": f"id-{slug}", "slug": slug, "name": name or slug, "mimeType": mime}
+
+
+def _apply(fake) -> None:
+    """What the job wrote is what the workspace holds now, so a second run meets it."""
+    for path, body in fake.patched:
+        for rec in fake.records["beat"]:
+            if path.endswith(f"/{rec['id']}"):
+                rec["dataJson"] = body["dataJson"]
+    fake.patched.clear()
+
+
+def _outputs(fake, number: str = "01") -> dict:
+    return next(body["dataJson"].get("terminal_outputs", {}) for path, body in reversed(fake.patched) if path.endswith(f"/b{number}"))
+
+
+def test_a_text_file_called_story_name_else_name_is_put_into_the_beat_and_the_list_says_what_is_still_missing(monkeypatch, tmp_path):
+    fake = TextMarvin([_beat("01", terminal_steps=STEPS)], assets=[_text("s-pump-status"), _text("gauge-read")], files={"id-s-pump-status": b"NAME  READY\nweb-1  1/1\n", "id-gauge-read": b"4\n"})
+    done = _run(monkeypatch, tmp_path, fake)
+    assert _outputs(fake) == {"pump-status": "id-s-pump-status", "gauge-read": "id-gauge-read"}  # `<story>-<name>` first, else the bare name
+    assert done["result"] == {"story": "s", "needed": 1, "have": 2, "linked": 2, "ambiguous": [], "refused": []}
+    note = _note(fake)
+    assert "| 01 | `pump-status.txt` | console output |" in note and "| have it |" in note.split("`pump-status.txt`")[1].split("\n")[0]
+    assert "| 01 | `overview.txt` | text slide |" in note and "Still to capture for the terminal clips:\n- `overview.txt` for beat 01" in note and "`pump-status.txt` for beat" not in note
+    assert "1 to capture, 2 already there (0 screenshots, 0 clips, 2 console outputs, 1 text slide in all)." in note
+
+
+def test_a_second_run_changes_nothing_and_a_row_is_there_once_every_beat_that_needs_it_has_it(monkeypatch, tmp_path):
+    fake = TextMarvin([_beat("01", terminal_steps=STEPS), _beat("02", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": b"ok\n"})
+    first = _run(monkeypatch, tmp_path, fake)
+    assert first["result"]["linked"] == 2 and _outputs(fake, "01") == _outputs(fake, "02") == {"pump-status": "id-pump-status"}  # one name, one file, both beats
+    _apply(fake)
+    again = _run(monkeypatch, tmp_path, fake)
+    assert again["result"]["linked"] == 0 and not [p for p, _b in fake.patched if "/b0" in p]  # nothing to attach: no write
+
+
+def test_two_assets_of_one_name_are_reported_and_nothing_is_attached(monkeypatch, tmp_path):
+    fake = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status", "pump-status"), _text("pump-status-2", "pump-status")], files={"id-pump-status": b"a", "id-pump-status-2": b"b"})
+    done = _run(monkeypatch, tmp_path, fake)
+    assert done["result"]["ambiguous"] == ["pump-status"] and done["result"]["linked"] == 0 and not [p for p, _b in fake.patched if "/b01" in p]
+    assert "More than one library asset has these names, so none was attached" in _note(fake) and "`pump-status`" in _note(fake)
+    assert "more than one asset is called pump-status" in done["log"]
+
+
+def test_a_picture_or_a_video_of_that_name_is_not_a_console_output(monkeypatch, tmp_path):
+    fake = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status", mime="image/png"), _text("s-pump-status", mime="video/mp4")])
+    done = _run(monkeypatch, tmp_path, fake)
+    assert done["result"]["linked"] == 0 and done["result"]["needed"] == 1
+
+
+def test_a_text_that_holds_a_secret_is_refused_by_file_and_line_and_the_value_is_never_shown(monkeypatch, tmp_path):
+    body = f"NAME  READY\nweb-1  1/1\naws_access_key_id = {AWS}\nlast\n".encode()
+    fake = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": body})
+    done = _run(monkeypatch, tmp_path, fake)
+    assert done["result"]["linked"] == 0 and not [p for p, _b in fake.patched if "/b01" in p]  # nothing attached
+    (said,) = done["result"]["refused"]
+    assert said == "pump-status.txt (library asset id-pump-status): looks like it holds a cloud access key (AWS or Google) on line 3"
+    for where in (done["log"], _note(fake), json.dumps(done["result"])):
+        assert AWS not in where
+    assert "Refused, because the text holds something shaped like a secret" in _note(fake) and "line 3" in _note(fake) and "needed" in _note(fake)
+
+
+def test_the_story_can_name_words_that_may_never_appear(monkeypatch, tmp_path):
+    fake = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": b"connected to db1.corp.example.test\n"})
+    fake.records["story"] = [{**STORY, "dataJson": {"mask_words": "corp.example.test"}}]
+    done = _run(monkeypatch, tmp_path, fake)
+    assert done["result"]["refused"] == ["pump-status.txt (library asset id-pump-status): looks like it holds a word on this story's Mask words list on line 1"]
+    assert "corp.example.test" not in done["log"] and "corp.example.test" not in _note(fake)
+    ok = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": b"connected to db1.corp.example.test\n"})
+    assert _run(monkeypatch, tmp_path, ok)["result"]["linked"] == 1  # with no list the same text is attached
+
+
+def test_a_text_over_a_megabyte_or_not_utf8_is_refused_with_the_reason(monkeypatch, tmp_path):
+    big = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": b"x " * (700 * 1024)})
+    (said,) = _run(monkeypatch, tmp_path, big)["result"]["refused"]
+    assert said.startswith("pump-status.txt (library asset id-pump-status) is 1.4 MB, and the terminal worker takes at most 1 MB")
+    odd = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": b"\xff\xfe\x00bad"})
+    assert _run(monkeypatch, tmp_path, odd)["result"]["refused"] == ["pump-status.txt (library asset id-pump-status) is not UTF-8 text"]
+
+
+def test_link_no_and_a_dry_run_attach_nothing(monkeypatch, tmp_path):
+    for args in ({"link": "no"}, {"dry_run": "yes"}):
+        fake = TextMarvin([_beat("01", terminal_steps=STEPS[:1])], assets=[_text("pump-status")], files={"id-pump-status": b"ok"})
+        assert _run(monkeypatch, tmp_path, fake, **args)["result"]["linked"] == 0 and not [p for p, _b in fake.patched if "/b01" in p]
+
+
+def test_a_row_is_there_when_the_beat_has_a_made_clip_or_the_output_attached_and_a_command_with_no_name_is_said():
+    rows = lambda *beats: capture.rows([{**b["dataJson"], "slug": b["slug"]} for b in beats], {}, {})  # noqa: E731
+    row = rows(_beat("01", terminal_steps=STEPS))[0]
+    assert row["name"] == "pump-status" and row["have"] is False
+    both = rows(_beat("01", terminal_steps=STEPS[:1], terminal_outputs={"pump-status": "a1"}), _beat("02", terminal_steps=STEPS[:1]))
+    assert both[0]["beats"] == ["01", "02"] and both[0]["have"] is False  # one of the two still lacks it
+    assert rows(_beat("02", terminal_steps=STEPS[:1], clip="asset-clip"))[0]["have"] is True  # its clip is made: nothing is left to capture
+    unnamed = capture.markdown(rows(_beat("01", terminal_steps=[{"at": {"line": 1, "offset": 0}, "cmd": "ls"}])), "T")
+    assert "(a command with no save: name: give it one) for beat 01" in unnamed
+
+
+def test_a_story_made_before_v246_lists_its_notes_from_the_text_and_attaches_by_name_all_the_same(monkeypatch, tmp_path):
+    fake = TextMarvin([_beat("01", fountain=PUMP)], assets=[_text("pump-status")], files={"id-pump-status": b"READY\n"})
+    assert _run(monkeypatch, tmp_path, fake)["result"]["linked"] == 1 and _outputs(fake) == {"pump-status": "id-pump-status"}
