@@ -681,14 +681,21 @@ def import_voices(job: dict, ctx: Context) -> dict:
         raise JobError("this workspace has no “voice” entry type: install the Screenplay Studio package first")
     tag_ids: dict[str, str] = {}
     made: list[str] = []
+    no_preview: list[str] = []
     for v in voices.new_voices(listed, known):
         slug = voices.slug_for(v.get("name") or "", taken)
         taken.add(slug)
         data = {"elevenlabs_voice_id": v["voice_id"], "category": v.get("category") or "", "language": (v.get("labels") or {}).get("language") or ""}
+        clip = None
         if v.get("preview_url"):  # ElevenLabs' own sample clip of the voice; the file keeps its .mp3 name so Marvin types it as audio
             clip = ctx.work / f"{v['voice_id']}.mp3"
             req = urllib.request.Request(v["preview_url"], headers={"User-Agent": marvin_api.USER_AGENT})
-            clip.write_bytes(urllib.request.urlopen(req, timeout=60).read())  # noqa: S310 — an https address ElevenLabs gave us
+            try:
+                clip.write_bytes(urllib.request.urlopen(req, timeout=60).read())  # noqa: S310 — an https address ElevenLabs gave us
+            except OSError as e:  # a clip ElevenLabs no longer serves (404), or one too slow: the voice is still worth having, and one dead clip must not stop the rest
+                no_preview.append(f"{v.get('name') or slug} ({getattr(e, 'code', None) or type(e).__name__})")
+                clip = None
+        if clip is not None:
             asset = marvin_api.upload_asset(ctx.creds, clip, slug=f"{slug}-clip", name=f"{voices.short_name(v.get('name') or '')} (voice preview)", mime="audio/mpeg", description=f"ElevenLabs' preview clip of the voice {v.get('name')}.", metadata={"kind": "voice-preview", "voice": slug, "elevenlabs_voice_id": v["voice_id"]})
             data["preview"] = asset["id"]
         body = {"entryTypeId": type_id, "title": v.get("name") or slug, "slug": slug, "status": "draft", "summary": voices.summary_for(v.get("labels")), "dataJson": {k: x for k, x in data.items() if x}}
@@ -699,7 +706,11 @@ def import_voices(job: dict, ctx: Context) -> dict:
             _attach_tag(ctx.creds, tag_ids[name], entry["id"])
         made.append(v.get("name") or slug)
     note = f"{len(made)} new voice(s): {', '.join(made)}." if made else "No new voices: everything on the key is already in Marvin."
-    return {"result": {"listed": len(listed), "created": made, "already": len(listed) - len(made)}, "log": f"{len(listed)} voices on the key. {note}"}
+    result = {"listed": len(listed), "created": made, "already": len(listed) - len(made)}
+    if no_preview:  # said in the result and the log, so a voice with nothing to hear is explained
+        result["no_preview"] = no_preview
+        note += f" No preview clip for {len(no_preview)}: {', '.join(no_preview)} (ElevenLabs did not serve it); {'that voice was' if len(no_preview) == 1 else 'those voices were'} made without one."
+    return {"result": result, "log": f"{len(listed)} voices on the key. {note}"}
 
 
 def _all(creds, spec: dict, page: int = 200) -> list[dict]:
