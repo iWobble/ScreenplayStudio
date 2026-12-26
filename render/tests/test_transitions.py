@@ -76,6 +76,40 @@ def test_no_transition_changes_the_length_of_the_film(tmp_path, kind):
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("kind", [None, "fade", "dissolve"])
+def test_every_picture_of_the_joined_film_has_a_time_of_its_own_on_a_steady_beat(tmp_path, kind):
+    """ffmpeg 7 writes a piece cut by frame count (the bodies between dissolves) one frame short in its file header; joined by those lengths the next
+    piece began a frame early, two frames shared a time, and everything after a dissolve ran early against the sound. Every frame must have its own
+    time, 24 to the second in a draft, from the first to the last."""
+    m = _project(tmp_path, kind)
+    build.render(m, tmp_path / "out.mp4", draft=True, keep=tmp_path / "work")
+    shown = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(tmp_path / "work" / "video.mp4")], capture_output=True, text=True, check=True).stdout
+    times = sorted(float(t) for t in shown.split())
+    assert len(set(round(t, 4) for t in times)) == len(times)  # no two pictures share a time
+    assert all(b - a == pytest.approx(1 / 24, abs=2e-3) for a, b in zip(times, times[1:]))  # and none is early or late
+    assert float(ffmpeg.probe(tmp_path / "work" / "video.mp4")["format"]["duration"]) == pytest.approx(len(times) / 24, abs=2e-3)  # the file says what it holds
+
+
+def test_join_states_every_files_length_when_it_is_given_them(tmp_path):
+    work = tmp_path
+    (work / "a.mp4").write_bytes(b"")
+    captured = {}
+    import storyrender.ffmpeg as fm
+
+    original = fm.run
+    fm.run = lambda cmd, *a, **k: captured.setdefault("cmd", cmd)
+    try:
+        build._join([work / "a.mp4", work / "b.mp4"], work / "out.mp4", work, kind="video", seconds=[5.25, 1.0])
+        assert (work / "video.txt").read_text() == f"file '{work / 'a.mp4'}'\nduration 5.250000\nfile '{work / 'b.mp4'}'\nduration 1.000000\n"
+        build._join([work / "a.mp4"], work / "out.mp4", work, kind="plain")
+        assert (work / "plain.txt").read_text() == f"file '{work / 'a.mp4'}'\n"  # without lengths, as ever
+        with pytest.raises(AssertionError):
+            build._join([work / "a.mp4", work / "b.mp4"], work / "out.mp4", work, kind="bad", seconds=[1.0])
+    finally:
+        fm.run = original
+
+
+@needs_ffmpeg
 def test_a_dissolve_blends_the_two_pictures_at_the_boundary_and_leaves_the_rest_alone(tmp_path):
     cut, dissolved = _project(tmp_path / "a", None), _project(tmp_path / "b", "dissolve", 1.0)
     build.render(cut, tmp_path / "cut.mp4", draft=True)
