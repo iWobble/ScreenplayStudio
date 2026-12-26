@@ -40,6 +40,12 @@ From v247 a world is optional: it feeds the AI's picture prompts only, so a film
 
 Save the type after each. Nothing else asks for a world: a story's, a series' and the world's other fields are optional already. The updated Narrate a story setup (its World step can be skipped), the readiness check and the import arrive with the package update and a rebuilt worker image.
 
+## Renders are entries (v248)
+
+Each render of a story is also kept as a `render` entry: the video file, how long it is, its quality (draft, preview, full, or a look at some beats), the package and worker versions that made it and its settings. A story gets a history of renders to open, compare and approve; its `video` field is set exactly as before. The render job makes the entry itself, in the same run, so nothing has to be switched on for a render to be kept.
+
+To get it, apply the package update (the new Render type, a Renders list on the story (an update adds it to an existing Story type on a Marvin that adds lists; on an older one the collection shows them), the collection *Screenplay Studio: Render history*, and two manual workflows, *Screenplay: use this render as the story's video* and *Screenplay: approve this render*, which arrive switched off like every new workflow) and rebuild the worker image to v248. A worker rebuilt before the package is applied finds no Render type, says so in the job's log and renders as before; a worker not yet rebuilt makes no entries. A story rendered earlier keeps its video and has no render entries until its next render. The job still puts the story's previous video in the Trash, so an older render's file may be in the Trash (restorable for 30 days) when you want to use it again. More in `skills/screenplay-studio/references/renders.md`.
+
 ## Tests
 
 ```

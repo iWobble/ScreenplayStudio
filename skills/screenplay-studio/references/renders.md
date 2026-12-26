@@ -1,0 +1,13 @@
+# Renders are entries (v248)
+
+Each render the worker finishes is kept twice: as the story's `video` (as it always was) and as a `render` entry of its own, so a story has a history of renders to open, compare and approve. The story's page lists its Renders (newest first); the collection *Screenplay Studio: Render history* lists them all.
+
+**What a render entry holds.** `story` (its slug); `video`, the file in Marvin's storage; `subtitles` when the render made them; `seconds` and `shots`; `quality`: draft, preview, full, or look; `job`, the render job's slug; `package_version` and `worker_version`, which Screenplay Studio the worker image was built for and its release (left out when the worker does not know them, and equal in the released image); `settings` (JSON: `captions` on or off, the story's `format`, the film's full `size`, and `beats` for a look); `made_at`; your `notes`; and `status`: made (just kept), approved (you watched it), superseded (a later render became the story's video).
+
+**Who makes it.** The `render` job, in the same run, right after the upload and after it has set the story's `video`: the entry is named `<job>-render`. A workflow does not, because a workflow arrives switched off and only the job has the settings, the versions and the subtitle file in hand. If the entry cannot be made (the package is not applied yet, so there is no `render` type, or Marvin refuses) the job says so in its log and the render is still made and on the story.
+
+**The rules.** A whole-story render (draft, preview or full) sets the story's `video` as before and marks the render entry that held the video it replaced `superseded`. A look at some beats (`beats` asked for) is its own entry, quality `look`: it never replaces the story's video and never supersedes anything. The older looks beyond the newest few still go to the Trash as before; their entries stay, pointing at a file that is in the Trash for 30 days. A story rendered before v248 has no render entries until its next render.
+
+**Two manual workflows** (new workflows arrive switched off: switch them on from the package page; neither spends anything). *Screenplay: use this render as the story's video* sets the chosen render's video (and its subtitles, when it has them) on the story, marks the render that was the story's video superseded, and makes a superseded render it chooses `made` again; it refuses a look. *Screenplay: approve this render* sets `status` approved (it leaves a superseded render alone: use it first).
+
+**Know this.** The job still puts the story's previous video in the Trash when a new render replaces it, so an older render's file may be in the Trash: restore it from the Trash (30 days) before using that render.

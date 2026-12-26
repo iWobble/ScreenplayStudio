@@ -5,7 +5,7 @@ import json
 
 from tests.test_world_context import PACKAGE
 
-MACHINE_MADE = {"band", "beat", "cast-member", "casting", "render-job", "revision", "scene", "shot", "speech-line", "still", "take"}
+MACHINE_MADE = {"band", "beat", "cast-member", "casting", "render", "render-job", "revision", "scene", "shot", "speech-line", "still", "take"}
 MADE_BY_HAND = {"actor", "chapter", "pronunciation", "series", "sound", "story", "voice", "world"}
 
 

@@ -322,6 +322,7 @@ def test_the_lists_on_an_entrys_page_are_in_the_scripts_order_too_never_by_title
         ("story", "Characters"): made,  # as they first appear
         ("story", "Sounds"): made,
         ("story", "Revisions"): {"by": "created_at", "direction": "desc"},  # newest first (number is set only when applied)
+        ("story", "Renders"): {"by": "created_at", "direction": "desc"},  # newest first (v248)
         ("chapter", "Beats"): numbered,
         ("scene", "Beats"): numbered,
         ("band", "Beats"): numbered,
