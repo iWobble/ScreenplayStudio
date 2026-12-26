@@ -59,3 +59,12 @@ def test_what_an_engine_keeps_about_a_voice_is_in_its_metadata_and_a_voice_from_
     assert voices.engine_info({"dataJson": {"elevenlabs_voice_id": "x"}}, "another") == {"voice_id": "", "category": ""}  # another engine has its own key
     assert voices.engine_info({"metadataJson": {"elevenlabs": "not a dict"}}) == {"voice_id": "", "category": ""}
     assert voices.engine_info({}) == {"voice_id": "", "category": ""}
+
+
+def test_what_speaks_a_voice_is_its_one_engine_field_and_a_voice_from_before_reads_as_it_did():
+    assert voices.engine_of({"engine": "local"}) == "local" and voices.engine_of({"engine": "ElevenLabs"}) == "elevenlabs"
+    assert voices.engine_of({}) == "elevenlabs" and voices.engine_of({"engine": ""}) == "elevenlabs"  # a voice with none was always an ElevenLabs voice
+    assert voices.engine_of({"provider": "local", "engine": "chatterbox"}) == "local"  # before v253: `provider` said it, `engine` named the local model
+    assert voices.engine_of({"provider": "local"}) == "local" and voices.engine_of({"provider": "elevenlabs"}) == "elevenlabs"
+    assert voices.engine_of({"engine": "chatterbox"}) == "local"
+    assert voices.engine_of({"engine": "elevenlabs", "provider": "local"}) == "elevenlabs"  # the field that is there now wins

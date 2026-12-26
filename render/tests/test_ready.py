@@ -248,16 +248,16 @@ def test_the_storys_fade_counts_for_every_beat_that_sets_none_and_the_two_ends_o
 
 
 def test_a_local_voice_needs_no_elevenlabs_id_only_a_clone_that_is_ready():
-    ready_voice = {"v1": {"provider": "local", "clone_status": "ready"}}  # no ElevenLabs id: it is never sent there
+    ready_voice = {"v1": {"engine": "local", "clone_status": "ready"}}  # no ElevenLabs id: it is never sent there
     assert not [f for f in run(voices=ready_voice) if f[1] == "Voices"]
-    assert not any("ElevenLabs id" in f[2] for f in run(voices={"v1": {"provider": "Local", "clone_status": "Ready", "voice_id": ""}}))
+    assert not any("ElevenLabs id" in f[2] for f in run(voices={"v1": {"engine": "Local", "clone_status": "Ready", "voice_id": ""}}))
     for status in ("draft", "checking", "failed", ""):
-        said = [f for f in run(voices={"v1": {"provider": "local", "clone_status": status}}) if f[1] == "Voices"]
+        said = [f for f in run(voices={"v1": {"engine": "local", "clone_status": status}}) if f[1] == "Voices"]
         assert said and all(f[0] == "fix" and "local voice “v1” is not ready" in f[2] and "ElevenLabs" not in f[2] for f in said), status
-    assert "clone status is draft" in [f[2] for f in run(voices={"v1": {"provider": "local", "clone_status": "draft"}})][0]
+    assert "clone status is draft" in [f[2] for f in run(voices={"v1": {"engine": "local", "clone_status": "draft"}})][0]
     # the ElevenLabs cases keep their words
-    assert any("the voice “v1” has no ElevenLabs id, so it is never sent to ElevenLabs" in f[2] for f in run(voices={"v1": {"provider": "elevenlabs"}}))
-    assert any("has no ElevenLabs id" in f[2] for f in run(voices={"v1": {}}))  # a voice from before the provider field
+    assert any("the voice “v1” has no ElevenLabs id, so it is never sent to ElevenLabs" in f[2] for f in run(voices={"v1": {"engine": "elevenlabs"}}))
+    assert any("has no ElevenLabs id" in f[2] for f in run(voices={"v1": {}}))  # a voice from before the engine field
 
 
 SCREEN_BEAT = {"slug": "s-beat-02", "number": "02", "picture": "Interior: Lab.", "screen": "settings-page", "capture": "The settings page."}
