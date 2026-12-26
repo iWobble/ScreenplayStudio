@@ -58,7 +58,7 @@ def _line(voice: str | None, source: str = "generated", audio: str | None = None
 
 def _context(entry: dict, voice: dict | None) -> dict:
     """The line being queued, and what the flow's `voice` step finds (nothing, for a line with no voice)."""
-    return {"entry": {"data": entry}, "steps": {"voice": {"output": {"rows": [{"data": voice}] if voice is not None else []}}}}
+    return {"entry": {"data": entry}, "steps": {"voice": {"output": {"rows": [voice] if voice is not None else []}}}}
 
 
 def _notes_written(flow: dict, context: dict) -> list[dict]:
@@ -66,10 +66,11 @@ def _notes_written(flow: dict, context: dict) -> list[dict]:
     return [a["data"] for a in flow["actions"] if a.get("op") == "set_data" and "take_notes" in (a.get("data") or {}) and _holds(a.get("when") or [], context)]
 
 
-ELEVENLABS_VOICE = {"elevenlabs_voice_id": "abc123", "provider": "elevenlabs"}
-OLD_VOICE = {"elevenlabs_voice_id": "abc123"}  # a voice from before the provider field
-LOCAL_VOICE = {"provider": "local"}  # a local voice has no ElevenLabs id
-NO_ID_VOICE = {"provider": "elevenlabs"}  # an ElevenLabs voice not cloned yet
+# what the flow's `voice` step finds: the voice's fields (`data`) and the details its engine keeps (`metadata`, under the engine's name)
+ELEVENLABS_VOICE = {"data": {"provider": "elevenlabs"}, "metadata": {"elevenlabs": {"voice_id": "abc123"}}}
+OLD_VOICE = {"data": {}, "metadata": {"elevenlabs": {"voice_id": "abc123"}}}  # a voice from before the provider field
+LOCAL_VOICE = {"data": {"provider": "local"}}  # a local voice has no ElevenLabs id
+NO_ID_VOICE = {"data": {"provider": "elevenlabs"}}  # an ElevenLabs voice not cloned yet
 
 
 @pytest.mark.parametrize("slug", FLOWS)

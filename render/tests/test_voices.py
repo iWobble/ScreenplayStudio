@@ -47,3 +47,15 @@ def test_a_list_handed_to_the_job_is_read_whether_bare_or_wrapped_and_anything_e
     assert voices.listed_in({"voices": []}) == []  # an empty list is an answer
     for nothing in (None, "", "${steps.list.output}", [], {}, {"voices": "x"}, {"result": {"nothing": 1}}, {"result": "x"}):
         assert voices.listed_in(nothing) is None
+
+
+def test_what_an_engine_keeps_about_a_voice_is_in_its_metadata_and_a_voice_from_before_still_reads():
+    moved = {"metadataJson": {"elevenlabs": {"voice_id": "abc", "category": "professional"}, "trash": {"status": "draft"}}, "dataJson": {}}
+    assert voices.engine_info(moved) == {"voice_id": "abc", "category": "professional"}
+    before = {"dataJson": {"elevenlabs_voice_id": "old", "category": "premade"}, "metadataJson": None}
+    assert voices.engine_info(before) == {"voice_id": "old", "category": "premade"}
+    both = {"dataJson": {"elevenlabs_voice_id": "old"}, "metadataJson": {"elevenlabs": {"voice_id": "new"}}}
+    assert voices.engine_info(both)["voice_id"] == "new"  # the metadata wins once a voice has been moved
+    assert voices.engine_info({"dataJson": {"elevenlabs_voice_id": "x"}}, "another") == {"voice_id": "", "category": ""}  # another engine has its own key
+    assert voices.engine_info({"metadataJson": {"elevenlabs": "not a dict"}}) == {"voice_id": "", "category": ""}
+    assert voices.engine_info({}) == {"voice_id": "", "category": ""}

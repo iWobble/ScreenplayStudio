@@ -143,7 +143,9 @@ def test_the_voices_on_the_key_become_voice_records_with_a_clip_and_tags_and_no_
     assert FakeMarvin.action_calls == [{"limit": 100}]  # the same arguments the CLI call carried
     assert [c["slug"] for c in FakeMarvin.created] == ["voice-roger", "voice-sarah"]
     assert all(c["entryTypeId"] == "type-voice" and c["status"] == "draft" for c in FakeMarvin.created)
-    assert FakeMarvin.created[0]["dataJson"]["elevenlabs_voice_id"] == "v1" and FakeMarvin.created[0]["dataJson"]["preview"] == "asset-1"
+    assert FakeMarvin.created[0]["dataJson"]["preview"] == "asset-1"
+    assert FakeMarvin.created[0]["metadataJson"] == {"elevenlabs": {"voice_id": "v1", "category": "premade"}}  # the engine's own details are metadata
+    assert not {"elevenlabs_voice_id", "category"} & set(FakeMarvin.created[0]["dataJson"])  # the voice form holds nothing of one engine
     assert len(FakeMarvin.uploads) == 2 and FakeMarvin.previews_asked == ["/preview/v1.mp3", "/preview/v2.mp3"]
     assert set(FakeMarvin.tags) == {"male", "middle-aged", "american", "female", "young"}
 
@@ -157,8 +159,16 @@ def test_a_tag_is_made_once_and_attached_to_every_voice_that_has_it(marvin):
     assert all(body == b"{}" for _, _, body in FakeMarvin.attached)  # what the SDK sends
 
 
-def test_a_voice_already_in_marvin_is_left_alone_and_only_the_new_ones_are_added(marvin):
-    FakeMarvin.entries.append({"id": "old", "slug": "voice-roger", "dataJson": {"elevenlabs_voice_id": "v1"}})
+@pytest.mark.parametrize(
+    "known",
+    [
+        {"metadataJson": {"elevenlabs": {"voice_id": "v1"}}},  # moved to metadata (v252)
+        {"dataJson": {"elevenlabs_voice_id": "v1"}},  # not moved yet (v251 and earlier)
+    ],
+    ids=["in metadata", "still a field"],
+)
+def test_a_voice_already_in_marvin_is_left_alone_and_only_the_new_ones_are_added(marvin, known):
+    FakeMarvin.entries.append({"id": "old", "slug": "voice-roger", **known})
 
     done = run(marvin)
 

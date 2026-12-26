@@ -1,6 +1,6 @@
 # What was added after the stages: v128 to v198
 
-Newer releases, v199 onward, are in recent.md.
+Newer releases: v199 to v229 are in recent-middle.md, v230 onward in recent.md.
 
 The stages, the records and the first workflows are in marvin.md. This file holds what came after, one paragraph per release, newest last: the readiness check, batch approvals, voices following the actor, Fountain checks, the story's ambience bed, reading while recording, recording one character's lines, tidier forms.
 

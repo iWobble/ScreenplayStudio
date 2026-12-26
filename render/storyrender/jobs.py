@@ -674,7 +674,7 @@ def import_voices(job: dict, ctx: Context) -> dict:
         listed = ((out or {}).get("result") or out or {}).get("voices") or []
     ctx.note(f"{len(listed)} voices on the key")
     rows = marvin_api.entries(ctx.creds)
-    known = {str((e.get("dataJson") or {}).get("elevenlabs_voice_id")) for e in rows if (e.get("dataJson") or {}).get("elevenlabs_voice_id")}
+    known = {i for e in rows if (i := voices.engine_info(e)["voice_id"])}
     taken = {e.get("slug") for e in rows}
     type_id = next((t["id"] for t in json.loads(marvin_api.request(ctx.creds, "/api/platform/entry-types")) if t.get("slug") == "voice"), None)
     if type_id is None:
@@ -685,7 +685,8 @@ def import_voices(job: dict, ctx: Context) -> dict:
     for v in voices.new_voices(listed, known):
         slug = voices.slug_for(v.get("name") or "", taken)
         taken.add(slug)
-        data = {"elevenlabs_voice_id": v["voice_id"], "category": v.get("category") or "", "language": (v.get("labels") or {}).get("language") or ""}
+        data = {"language": (v.get("labels") or {}).get("language") or ""}
+        kept = {"elevenlabs": {"voice_id": v["voice_id"], **({"category": v["category"]} if v.get("category") else {})}}  # the engine's own details are metadata, not form fields
         clip = None
         if v.get("preview_url"):  # ElevenLabs' own sample clip of the voice; the file keeps its .mp3 name so Marvin types it as audio
             clip = ctx.work / f"{v['voice_id']}.mp3"
@@ -698,7 +699,7 @@ def import_voices(job: dict, ctx: Context) -> dict:
         if clip is not None:
             asset = marvin_api.upload_asset(ctx.creds, clip, slug=f"{slug}-clip", name=f"{voices.short_name(v.get('name') or '')} (voice preview)", mime="audio/mpeg", description=f"ElevenLabs' preview clip of the voice {v.get('name')}.", metadata={"kind": "voice-preview", "voice": slug, "elevenlabs_voice_id": v["voice_id"]})
             data["preview"] = asset["id"]
-        body = {"entryTypeId": type_id, "title": v.get("name") or slug, "slug": slug, "status": "draft", "summary": voices.summary_for(v.get("labels")), "dataJson": {k: x for k, x in data.items() if x}}
+        body = {"entryTypeId": type_id, "title": v.get("name") or slug, "slug": slug, "status": "draft", "summary": voices.summary_for(v.get("labels")), "dataJson": {k: x for k, x in data.items() if x}, "metadataJson": kept}
         entry = json.loads(marvin_api.request(ctx.creds, "/api/platform/entries", method="POST", data=json.dumps(body).encode(), content_type="application/json"))
         for name in voices.tags_for(v.get("labels")):
             if name not in tag_ids:
@@ -1295,10 +1296,11 @@ def check_ready(job: dict, ctx: Context) -> dict:
     row = lambda e: {**(e.get("dataJson") or {}), "slug": e.get("slug"), "title": e.get("title")}  # noqa: E731
     of_story = lambda kind: [row(e) for e in _all(ctx.creds, {"entry_type": kind, "data": {"story": story}})]  # noqa: E731
     everywhere = lambda kind: {str(e.get("slug")): row(e) for e in _all(ctx.creds, {"entry_type": kind})}  # noqa: E731
+    the_voices = {str(e.get("slug")): {**row(e), **voices.engine_info(e)} for e in _all(ctx.creds, {"entry_type": "voice"})}  # the id and kind its engine keeps are in the voice's metadata: the check reads them as `voice_id` and `category`
     characters, beats, lines = of_story("cast-member"), of_story("beat"), of_story("speech-line")
     scenes, sounds = of_story("scene"), of_story("sound")
     found = ready.check(
-        row(story_row), worlds=set(everywhere("world")), characters=characters, actors=everywhere("actor"), voices=everywhere("voice"),
+        row(story_row), worlds=set(everywhere("world")), characters=characters, actors=everywhere("actor"), voices=the_voices,
         beats=beats, lines=lines, scenes=scenes, sounds=sounds, plan=_plan_of(job.get("args") or {}),
     )
     held: dict[str, list[dict]] = {}
