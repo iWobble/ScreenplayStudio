@@ -2,8 +2,15 @@
 # a filmstrip). Both only reach OUT to Marvin and poll for `job` records; nothing listens.
 #
 #   cp docker/worker.env.example ~/.config/screenplay-studio/worker.env   # then fill it in; keep it out of the repository
-#   export STUDIO_ENV_FILE=~/.config/screenplay-studio/worker.env
+#   export STUDIO_ENV_FILE=~/.config/screenplay-studio/worker.env       # one file for both containers, or one token each (below)
 #   docker compose -f docker/compose.yml up -d
+#
+# One token per container (a token pinned to the workspace, so each can be revoked alone), and names that say whose they are:
+#   STUDIO_RUNNER_NAME=lowburnstudio-studio STUDIO_RUNNER_ENV_FILE=~/.config/marvin-workers/lowburnstudio-studio.env \
+#   STUDIO_TRANSCRIBER_NAME=lowburnstudio-transcriber STUDIO_TRANSCRIBER_ENV_FILE=~/.config/marvin-workers/lowburnstudio-transcriber.env \
+#     docker compose -f docker/compose.yml up -d
+# The name is the container's and the worker's name in Marvin (Settings, Workers); keep it the same from one start to the next, or the
+# worker shows up twice. Left unset, the names stay as they always were (see the services below) and both read STUDIO_ENV_FILE.
 #
 # The image also holds the Media package's kinds (media-describe, media-transcribe, media-link, media-backfill: it builds FROM
 # marvin-media-worker), but neither container below offers them: the Media worker's own container does (InnerOpen/marvin-media
@@ -13,16 +20,16 @@ name: screenplay-studio
 x-worker: &worker
   image: screenplay-studio-worker:${STUDIO_VERSION:-latest}
   restart: unless-stopped
-  env_file: ${STUDIO_ENV_FILE:?set STUDIO_ENV_FILE to the worker.env that holds MARVIN_API_URL and MARVIN_USER_TOKEN}
   command: python -m marvin_worker work
 
 services:
   runner:
     <<: *worker
-    container_name: desktop-runner
+    container_name: ${STUDIO_RUNNER_NAME:-desktop-runner}
+    env_file: ${STUDIO_RUNNER_ENV_FILE:-${STUDIO_ENV_FILE:?set STUDIO_RUNNER_ENV_FILE (or STUDIO_ENV_FILE for one shared file) to the env file that holds MARVIN_API_URL and MARVIN_USER_TOKEN}}
     user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"   # only matters for the opt-in folder copy below, which is yours, so the worker writes to it as you: export STUDIO_UID=$(id -u) STUDIO_GID=$(id -g)
     environment:
-      WORKER_NAME: desktop-runner
+      WORKER_NAME: ${STUDIO_RUNNER_NAME:-desktop-runner}
       STUDIO_OUT_DIR: ""   # no folder copy of a render: the video is an asset on the story in Marvin. (The image's own default is /out, so this empty value is what keeps the copy off.)
       WORKER_KINDS: audio-cut,script,filmstrip,import-voices,import-beats,check-ready,capture-list,cut-in-screens,report-heard,check-fountain,write-beat-details,check-revision,apply-revision,render,convert-audio,measure-audio,measure-level,describe-audio,make-waveform,describe-video
     # Opt in to ALSO keeping every full-quality render in a folder on this machine (docker/README.md, "Keep a full-quality copy in a folder"): set
@@ -32,9 +39,10 @@ services:
 
   transcriber:
     <<: *worker
-    container_name: desktop-transcriber
+    container_name: ${STUDIO_TRANSCRIBER_NAME:-desktop-transcriber}
+    env_file: ${STUDIO_TRANSCRIBER_ENV_FILE:-${STUDIO_ENV_FILE:?set STUDIO_TRANSCRIBER_ENV_FILE (or STUDIO_ENV_FILE for one shared file) to the env file that holds MARVIN_API_URL and MARVIN_USER_TOKEN}}
     environment:
-      WORKER_NAME: desktop-transcriber
+      WORKER_NAME: ${STUDIO_TRANSCRIBER_NAME:-desktop-transcriber}
       WORKER_KINDS: transcribe,time-words,transcribe-clip
     volumes:
       - transcribe-models:/models   # the model is downloaded once
@@ -47,6 +55,7 @@ services:
     <<: *worker
     profiles: ["endpoint"]
     container_name: desktop-endpoint
+    env_file: ${STUDIO_ENV_FILE:-${HOME}/.config/screenplay-studio/worker.env}   # holds MARVIN_API_URL, MARVIN_USER_TOKEN and WORKER_TOKEN
     command: python -m marvin_worker                  # no subcommand: serve
     user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"
     environment:

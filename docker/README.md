@@ -32,6 +32,16 @@ docker logs -f desktop-runner                    # or desktop-transcriber
 docker exec -it desktop-runner bash              # a shell inside it
 ```
 
+**One token each, and names that say whose they are.** The two containers can share one token (above), but a token for each is easier to live with: each is pinned to the workspace, acts as an Editor at most (Settings, Workers, "Add a worker" makes one), and can be revoked alone. Name the containers for the workspace and what they do; the name is also the worker's name in Marvin, so keep it the same from one start to the next, or the worker shows up twice:
+
+```
+export STUDIO_RUNNER_NAME=lowburnstudio-studio        STUDIO_RUNNER_ENV_FILE=~/.config/marvin-workers/lowburnstudio-studio.env
+export STUDIO_TRANSCRIBER_NAME=lowburnstudio-transcriber  STUDIO_TRANSCRIBER_ENV_FILE=~/.config/marvin-workers/lowburnstudio-transcriber.env
+docker compose -f docker/compose.yml up -d     # each env file: MARVIN_API_URL and MARVIN_USER_TOKEN, mode 600
+```
+
+Unset, the names are `desktop-runner` and `desktop-transcriber` and both read `STUDIO_ENV_FILE`, as before. The `import-voices` job (the ElevenLabs voice list) calls an Admin-only API: a token capped at Editor gets a 403 on that one job.
+
 - **Renders stay inside Marvin.** The video is an asset on the story; no copy is written to a folder on this machine. Marvin gets a smaller 720x1280 copy by default, because its upload limit is 100 MB; `quality: full` uploads the 1080x1920 file when it fits.
 - **Keep a full-quality copy in a folder (opt-in).** The `render` job also copies the full-quality file to the folder `STUDIO_OUT_DIR` names, when that variable is set (not for drafts). The image's default is `/out`, so the compose file sets it to an empty value for the runner, which turns the copy off. To turn it on, make the folder, set `STUDIO_OUT_DIR: /out` in the runner's `environment` and uncomment the `volumes` example under it (the runner runs as your user, `STUDIO_UID`/`STUDIO_GID`, so it can write there):
 
