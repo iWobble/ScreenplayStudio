@@ -28,6 +28,7 @@ class FakeMarvin(BaseHTTPRequestHandler):
     tags: dict = {}  # name -> id
     attached: list = []
     previews_asked: list = []
+    dead_previews: set = set()  # voice ids whose preview clip ElevenLabs no longer serves (404)
     drop_next: int = 0  # answers to throw away (the connection dropped) before one is given
     admin_only: bool = False  # the integrations API refuses the caller (403), as it does a worker whose token is capped below Admin
 
@@ -47,6 +48,8 @@ class FakeMarvin(BaseHTTPRequestHandler):
             return self._json(200, FakeMarvin.integrations)
         if self.path.startswith("/preview/"):
             FakeMarvin.previews_asked.append(self.path)
+            if self.path.split("/")[-1].removesuffix(".mp3") in FakeMarvin.dead_previews:
+                return self._json(404, {"detail": "gone"})
             self.send_response(200)
             self.end_headers()
             return self.wfile.write(b"ID3 a preview clip")
@@ -113,6 +116,7 @@ def marvin(monkeypatch):
         voice("v2", "Sarah", gender="female", age="young", accent="american"),
     ]
     FakeMarvin.action_answer, FakeMarvin.drop_next, FakeMarvin.admin_only = None, 0, False
+    FakeMarvin.dead_previews = set()
     FakeMarvin.action_calls, FakeMarvin.created, FakeMarvin.uploads, FakeMarvin.tags, FakeMarvin.attached, FakeMarvin.previews_asked = [], [], [], {}, [], []
     monkeypatch.setattr(marvin_api, "ATTEMPTS", 3)
     monkeypatch.setattr(marvin_api.time, "sleep", lambda _s: None)
@@ -262,3 +266,35 @@ def test_the_workflow_lists_the_voices_inside_marvin_and_gives_the_job_the_answe
     assert listing["args"] == {"limit": 100, "search": "${input.search}"}
     assert queue["kind"] == "entry" and queue["data"]["kind"] == "import-voices" and queue["data"]["status"] == "queued"
     assert queue["data"]["args"] == {"search": "${input.search}", "listing": "${steps.list.output}"}  # the step's answer rides on the job
+
+
+# -- a preview clip ElevenLabs no longer serves must not stop the import --------------------------------------------------------------------
+
+
+def test_a_voice_whose_preview_clip_is_gone_is_still_imported_without_one_and_the_rest_carry_on(marvin):
+    FakeMarvin.dead_previews = {"v1"}
+
+    done = run(marvin)
+
+    assert done["status"] == "done", done.get("log")
+    assert done["result"]["created"] == ["Roger - Laid-Back, Casual", "Sarah"]
+    assert done["result"]["no_preview"] == ["Roger - Laid-Back, Casual (404)"]
+    assert "No preview clip for 1: Roger - Laid-Back, Casual (404)" in done["log"] and "that voice was made without one" in done["log"]
+    assert [c["slug"] for c in FakeMarvin.created] == ["voice-roger", "voice-sarah"]
+    assert "preview" not in FakeMarvin.created[0]["dataJson"] and FakeMarvin.created[1]["dataJson"]["preview"] == "asset-1"  # only Sarah's clip was kept
+    assert len(FakeMarvin.uploads) == 1
+
+
+def test_when_every_clip_is_gone_every_voice_is_still_made(marvin):
+    FakeMarvin.dead_previews = {"v1", "v2"}
+
+    done = run(marvin)
+
+    assert done["status"] == "done" and len(done["result"]["created"]) == 2 and len(done["result"]["no_preview"]) == 2 and FakeMarvin.uploads == []
+    assert "those voices were made without one" in done["log"]
+
+
+def test_a_clean_import_has_no_no_preview_note(marvin):
+    done = run(marvin)
+
+    assert "no_preview" not in done["result"] and "No preview clip" not in done["log"]

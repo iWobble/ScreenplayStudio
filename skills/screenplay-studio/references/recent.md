@@ -100,3 +100,5 @@ One paragraph per release, newest last. v128 to v198 (the readiness check, batch
 
 
 **Importing the ElevenLabs voices needs no admin worker (v249, needs the runner rebuilt).** The workflow *Screenplay: import the ElevenLabs voices* now asks the ElevenLabs integration for the list itself, as its first step: that step runs inside Marvin with the author's rights, and its answer goes to the `import-voices` job as `listing`. The worker therefore no longer calls the integrations API, which is Admin-only, so a worker whose token is capped at Editor (what Settings, Workers, *Add a worker* makes) can run it. A job queued without a `listing` (an older workflow, or by hand) still makes the call itself and needs an admin's token, as before.
+
+**One dead preview clip no longer stops the voice import (v250, needs the runner rebuilt).** *Import the ElevenLabs voices* failed on the first voice whose preview clip ElevenLabs no longer serves (a 404), so none of the others came in. A clip that cannot be fetched is now skipped: the voice is still made, without a preview, and the job's result (`no_preview`) and log say which.
