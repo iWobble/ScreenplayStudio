@@ -1142,7 +1142,7 @@ def test_every_paid_call_sends_its_approvals_prompt_box_and_redo_carries_a_chang
         keep = steps.get("keep")
         if keep and keep.get("choices") == ["Keep", "Redo"]:
             assert keep["redo"] == "Redo" and keep["fields"][0]["value"] == "".join(FIELD % ask for _, ask, _ in calls), slug
-        assert len(acts) <= 10 or slug == "screenplay-take-still", slug  # take-still runs on the workspace's raised limit, as before
+        assert len(acts) <= 10, slug  # take-still too since v254: its Redo step was the eleventh and never ran at the default limit
 
 
 def test_the_prompt_box_starts_with_exactly_the_words_the_call_sent_before_it_could_be_changed():

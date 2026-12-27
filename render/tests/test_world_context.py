@@ -156,10 +156,11 @@ def test_a_story_with_no_series_chapter_or_world_premise_says_none_and_never_lea
 
 
 def test_the_series_and_chapter_are_looked_up_only_when_the_story_and_beat_name_them_and_the_world_as_before():
-    # Marvin runs a workflow's first ten steps unless the workspace raises it: take-still was already at twelve, so the three lookups are
-    # one parallel step in the place of the world's, and a story with no world still fails the run (the world branch is unguarded).
+    # Marvin runs a workflow's first ten steps unless the workspace raises it: take-still was at twelve, so the three lookups are one parallel
+    # step in the place of the world's, and a story with no world still fails the run (the world branch is unguarded). v254: Keep and Redo are
+    # one step, so it is at ten and Redo no longer waits on a raised limit.
     acts = _actions("screenplay-take-still")
-    assert len(acts) == 11 and [a.get("id") for a in acts].index("context") == 2  # (v213: the cast lookups moved into it, as a branch)
+    assert len(acts) == 10 and [a.get("id") for a in acts].index("context") == 2  # (v213: the cast lookups moved into it, as a branch)
     context = _step("screenplay-take-still", "context")
     assert context["kind"] == "parallel" and context.get("join", "all") == "all" and "on_branch_failure" not in context
     branches = {b["name"]: b["steps"] for b in context["branches"]}
