@@ -6,6 +6,7 @@ shot's start on the plan (`manifest.plan`), which is the same clock the render, 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from . import manifest
@@ -67,3 +68,35 @@ def youtube(found: list[Marker], intro: str = "Intro") -> tuple[str, list[str]]:
         if length < YOUTUBE_MIN_SECONDS:
             notes.append(f"“{title}” is {length:.0f} s; YouTube wants each chapter to be at least {YOUTUBE_MIN_SECONDS:.0f} s.")
     return "\n".join(f"{stamp(start)} {title}" for start, title, _ in rows), notes
+
+
+class ChapterError(ValueError):
+    """A chapter that cannot be told from what a person typed: the message says what the story has."""
+
+
+def _same_number(a: object, b: object) -> bool:
+    x, y = str(a or "").strip(), str(b or "").strip()
+    return bool(x) and x.isdigit() and y.isdigit() and int(x) == int(y)
+
+
+def find_chapter(chapters: list[dict], ref: str) -> dict:
+    """The chapter a person means by `ref`: its slug, its number (`2` or `02`) or its title, in any case. `chapters` are Marvin's records
+    (`slug`, `title`, `dataJson.number`). An answer that fits none, or more than one, says which chapters the story has."""
+    want = str(ref or "").strip().lower()
+    found = [c for c in chapters if want and (str(c.get("slug") or "").lower() == want or str(c.get("title") or "").strip().lower() == want)]
+    found = found or [c for c in chapters if _same_number((c.get("dataJson") or {}).get("number"), want)]
+    if len(found) == 1:
+        return found[0]
+    have = ", ".join(f"{(c.get('dataJson') or {}).get('number') or '?'} {c.get('title') or c.get('slug')}" for c in chapters) or "none"
+    raise ChapterError(f"{'no' if not found else 'more than one'} chapter “{ref}” in this story (its chapters: {have}): use a chapter's number, title or slug")
+
+
+def beats_of(numbers: list[object]) -> str:
+    """The beats range a quick look takes (`1,2,3`, `4a`) for these beat numbers, in order. A beat `04` is asked for as `4`, which also takes
+    the beats inserted after it, as a person's own `4` does (see marvin_pull.beat_chooser); an inserted beat `04a` as `4a`."""
+    tokens: list[str] = []
+    for number in numbers:
+        m = re.fullmatch(r"\s*0*(\d+)([a-z]?)\s*", str(number or "").lower())
+        if m and (token := f"{int(m.group(1))}{m.group(2)}") not in tokens:
+            tokens.append(token)
+    return ",".join(tokens)

@@ -2051,6 +2051,20 @@ def _no_stills(shots: list[str]) -> str:
     )
 
 
+def _chapter_beats(ctx: Context, story: str, ref: str) -> str:
+    """The beats range of the story's chapter `ref` (a quick look at one chapter): what a person typed names the chapter, the beats that name it
+    are the range."""
+    try:
+        chapter = chapters.find_chapter(_all(ctx.creds, {"entry_type": "chapter", "data": {"story": story}}), ref)
+        found = _all(ctx.creds, {"entry_type": "beat", "data": {"story": story, "chapter": chapter["slug"]}})
+        spec = chapters.beats_of([(b.get("dataJson") or {}).get("number") for b in sorted(found, key=lambda b: str((b.get("dataJson") or {}).get("number") or ""))])
+    except chapters.ChapterError as e:
+        raise JobError(str(e)) from e
+    if not spec:
+        raise JobError(f"the chapter “{chapter.get('title') or ref}” has no beats yet: nothing to render")
+    return spec
+
+
 @job_kind(
     "render",
     description="Make a story's video from its approved stills and recorded lines (1080x1920, captions burned in) and keep it on the story as `video`, and as a `render` entry of its own (the story's history of renders). By default a smaller copy (720 on the short side, in the film's own shape) goes to Marvin (its upload limit is 100 MB) and the full-quality file is kept in the worker's output folder; `approve_beats` first marks every beat of the story approved, which is what approving the filmstrip means",
@@ -2059,6 +2073,7 @@ def _no_stills(shots: list[str]) -> str:
         "quality": {"type": "string", "required": False, "description": "draft: a quick look to check an overlay or a level (fast encode, a small copy in the film's own shape, replaces the story's video; no full-quality file is kept). preview (default): upload a copy 720 on the short side. full: upload the 1080x1920 file (Marvin refuses an upload over its asset limit, 100 MB by default)"},
         "beats": {"type": "string", "required": False, "description": "only these beats, as a quick look: 3, 2-4, 1,3,5 or 4a (an inserted beat). Always a draft; it is kept as its own video file and a `render` entry of quality look, and never replaces the story's video"},
         "approve_beats": {"type": "string", "required": False, "description": "yes: mark every beat of the story approved before rendering"},
+        "chapter": {"type": "string", "required": False, "description": "only this chapter's beats, as a quick look like `beats` (its number, title or slug; `beats` wins when both are given)"},
     },
     produces=["video/mp4"],
     needs=["ffmpeg"],
@@ -2068,6 +2083,9 @@ def render_video(job: dict, ctx: Context) -> dict:
     render's entry becomes superseded)."""
     story, name, args = story_of(job), job["job"], job.get("args") or {}
     only = str(args.get("beats") or "").strip()  # a quick look at some beats: 3, 2-4, 1,3,5
+    if not only and str(args.get("chapter") or "").strip():  # …or at one chapter: its beats, as the range they make
+        only = _chapter_beats(ctx, story, str(args["chapter"]))
+        ctx.note(f"chapter “{args['chapter']}”: beats {only}")
     if _yes(args.get("approve_beats")) and not only:
         marked = 0
         for beat in marvin_api.query(ctx.creds, {"entry_type": "beat", "data": {"story": story}}, limit=1000):
